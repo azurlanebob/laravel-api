@@ -144,10 +144,13 @@ return [
     */
 
     'redis' => (static function (): array {
-        $sentinelHosts = array_values(array_filter(array_map(
-            'trim',
-            explode(',', (string) env('REDIS_SENTINEL_HOSTS', '')),
-        )));
+        $sentinelHosts = array_values(array_map(
+            static fn (string $host): string => str_contains($host, '://') ? $host : "tcp://{$host}",
+            array_filter(array_map(
+                'trim',
+                explode(',', (string) env('REDIS_SENTINEL_HOSTS', '')),
+            )),
+        ));
 
         $useSentinel = $sentinelHosts !== [] && env('REDIS_CLIENT', 'predis') === 'predis';
 
@@ -181,14 +184,19 @@ return [
             ];
         };
 
+        $topOptions = [
+            'prefix' => env('REDIS_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')).'-database-'),
+            'persistent' => env('REDIS_PERSISTENT', false),
+        ];
+
+        if (! $useSentinel) {
+            $topOptions['cluster'] = env('REDIS_CLUSTER', 'redis');
+        }
+
         return [
             'client' => env('REDIS_CLIENT', 'predis'),
 
-            'options' => [
-                'cluster' => env('REDIS_CLUSTER', 'redis'),
-                'prefix' => env('REDIS_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')).'-database-'),
-                'persistent' => env('REDIS_PERSISTENT', false),
-            ],
+            'options' => $topOptions,
 
             'default' => $buildConnection('REDIS_DB', '0'),
             'cache' => $buildConnection('REDIS_CACHE_DB', '1'),
