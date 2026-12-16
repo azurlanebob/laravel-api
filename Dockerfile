@@ -1,22 +1,12 @@
 # syntax=docker/dockerfile:1
 
 # ==============================================================================
-# Stage 1: Base PHP 8.4 Alpine runtime with Swoole & core extensions
+# Stage 1: Official prebuilt PHP 8.4 Alpine + Swoole + pdo_mysql base
 # ==============================================================================
-FROM php:8.4-cli-alpine AS base
+FROM phpswoole/swoole:php8.4-alpine AS base
 
-COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/
-
-RUN install-php-extensions \
-    swoole \
-    pdo_mysql \
-    pdo_sqlite \
-    pcntl \
-    sockets \
-    opcache \
-    redis
-
-RUN apk add --no-cache tzdata
+RUN apk add --no-cache tzdata ca-certificates \
+    && docker-php-ext-install pcntl
 
 WORKDIR /var/www/html
 
