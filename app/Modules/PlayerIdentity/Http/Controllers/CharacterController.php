@@ -8,6 +8,7 @@ use App\Modules\PlayerIdentity\Services\PlayerCharacterService;
 use App\Modules\PlayerIdentity\Support\UserContextResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 final class CharacterController
 {
@@ -24,7 +25,7 @@ final class CharacterController
         }
 
         return response()->json(
-            $this->service->listCharacters($user->sub, $user->name),
+            $this->service->listCharacters($user->sub),
         );
     }
 
@@ -35,7 +36,30 @@ final class CharacterController
             return response()->json(['message' => 'Authentication required.'], 401);
         }
 
-        $validated = $request->validate($this->characterRules(requireName: true));
+        $validated = $request->validate([
+            'activate' => ['sometimes', 'boolean'],
+            'age' => ['required', 'integer', 'min:1'],
+            'starting_star_time' => ['required', 'array'],
+            'starting_star_time.year' => ['required', 'integer', 'min:1', 'max:999999'],
+            'starting_star_time.month' => ['required', 'integer', 'min:1', 'max:12'],
+            'starting_star_time.day' => ['required', 'integer', 'min:1', 'max:30'],
+            'starting_star_time.hour' => ['required', 'integer', 'min:0', 'max:23'],
+            'starting_star_time.minute' => ['required', 'integer', 'min:0', 'max:59'],
+            'visibility_profile' => ['sometimes', 'array'],
+            'visibility_profile.race' => ['sometimes', 'string', Rule::in(PlayerCharacterService::RACE_WHITELIST)],
+            'visibility_profile.gender' => ['sometimes', 'string', Rule::in(PlayerCharacterService::GENDER_WHITELIST)],
+            'visibility_profile.body_type' => ['sometimes', 'string', Rule::in(PlayerCharacterService::BODY_TYPE_WHITELIST)],
+            'visibility_profile.appearance_template' => [
+                'sometimes',
+                'string',
+                Rule::in(array_keys(PlayerCharacterService::APPEARANCE_TEMPLATES)),
+            ],
+            'visibility_profile.visible_equipment' => ['sometimes', 'array', 'max:5'],
+            'visibility_profile.visible_equipment.*' => [
+                'string',
+                Rule::in(PlayerCharacterService::VISIBLE_EQUIPMENT_WHITELIST),
+            ],
+        ]);
 
         return response()->json(
             ['data' => $this->service->createCharacter($user->sub, $validated)],
@@ -50,11 +74,13 @@ final class CharacterController
             return response()->json(['message' => 'Authentication required.'], 401);
         }
 
-        $validated = $request->validate($this->characterRules(requireName: false));
-
+        // Canonical Rule §2.1: Character identity cards are locked read-only once created.
+        // Only story-driven extraction in go-chat may append new facts.
         return response()->json([
-            'data' => $this->service->updateCharacter($user->sub, $id, $validated),
-        ]);
+            'message' => '身份卡已鎖定為唯讀，僅能透過故事對話演進，無法手動修改。',
+            'code' => 'IDENTITY_CARD_LOCKED',
+            'character_id' => $id,
+        ], 403);
     }
 
     public function activate(Request $request, string $id): JsonResponse
@@ -67,34 +93,5 @@ final class CharacterController
         return response()->json([
             'data' => $this->service->activateCharacter($user->sub, $id),
         ]);
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function characterRules(bool $requireName): array
-    {
-        return [
-            'name' => [$requireName ? 'required' : 'sometimes', 'string', 'max:64'],
-            'activate' => ['sometimes', 'boolean'],
-            'visibility_profile' => ['sometimes', 'array'],
-            'visibility_profile.race' => ['sometimes', 'nullable', 'string', 'max:64'],
-            'visibility_profile.body_type' => ['sometimes', 'nullable', 'string', 'max:64'],
-            'visibility_profile.appearance_notes' => ['sometimes', 'nullable', 'string', 'max:300'],
-            'visibility_profile.visible_equipment' => ['sometimes', 'array', 'max:20'],
-            'visibility_profile.visible_equipment.*' => ['string', 'max:64'],
-            'identity_card' => ['sometimes', 'array'],
-            'identity_card.origins' => ['sometimes', 'array', 'max:20'],
-            'identity_card.origins.*' => ['string', 'max:64'],
-            'identity_card.titles' => ['sometimes', 'array', 'max:20'],
-            'identity_card.titles.*' => ['string', 'max:64'],
-            'identity_card.skills' => ['sometimes', 'array', 'max:30'],
-            'identity_card.skills.*' => ['string', 'max:64'],
-            'identity_card.passives' => ['sometimes', 'array', 'max:30'],
-            'identity_card.passives.*' => ['string', 'max:64'],
-            'identity_card.items' => ['sometimes', 'array', 'max:30'],
-            'identity_card.items.*' => ['string', 'max:64'],
-            'identity_card.backstory' => ['sometimes', 'nullable', 'string', 'max:1000'],
-        ];
     }
 }
