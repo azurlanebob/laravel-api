@@ -1,0 +1,175 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\PlayerIdentity\Support;
+
+final class StarCalendar
+{
+    public const int DEFAULT_YEAR = 1100;
+
+    public const int DEFAULT_MONTH = 1;
+
+    public const int DEFAULT_DAY = 1;
+
+    public const int DEFAULT_HOUR = 18;
+
+    public const int DEFAULT_MINUTE = 30;
+
+    public const int MONTHS_PER_YEAR = 12;
+
+    public const int DAYS_PER_MONTH = 30;
+
+    public const int MINUTES_PER_DAY = 1440;
+
+    public const int MINUTES_PER_YEAR = 518400; // 12 * 30 * 1440
+
+    /**
+     * @return array{year: int, month: int, day: int, hour: int, minute: int}
+     */
+    public static function defaultStartTime(): array
+    {
+        return [
+            'year' => self::DEFAULT_YEAR,
+            'month' => self::DEFAULT_MONTH,
+            'day' => self::DEFAULT_DAY,
+            'hour' => self::DEFAULT_HOUR,
+            'minute' => self::DEFAULT_MINUTE,
+        ];
+    }
+
+    /**
+     * Normalize an incoming StarTime array with overflow/underflow rollover (12 months * 30 days).
+     *
+     * @param  array<string, mixed>  $raw
+     * @return array{year: int, month: int, day: int, hour: int, minute: int}
+     */
+    public static function normalize(array $raw): array
+    {
+        $year = isset($raw['year']) ? (int) $raw['year'] : self::DEFAULT_YEAR;
+        $month = isset($raw['month']) ? (int) $raw['month'] : self::DEFAULT_MONTH;
+        $day = isset($raw['day']) ? (int) $raw['day'] : self::DEFAULT_DAY;
+        $hour = isset($raw['hour']) ? (int) $raw['hour'] : self::DEFAULT_HOUR;
+        $minute = isset($raw['minute']) ? (int) $raw['minute'] : self::DEFAULT_MINUTE;
+
+        $totalMinutes = self::toTimestamp([
+            'year' => $year,
+            'month' => $month,
+            'day' => $day,
+            'hour' => $hour,
+            'minute' => $minute,
+        ]);
+
+        return self::fromTimestamp($totalMinutes);
+    }
+
+    /**
+     * Convert a StarTime struct into canonical sortable minutes from Star Year 0, Month 1, Day 1 00:00.
+     *
+     * @param  array{year?: int, month?: int, day?: int, hour?: int, minute?: int}  $starTime
+     */
+    public static function toTimestamp(array $starTime): int
+    {
+        $year = (int) ($starTime['year'] ?? self::DEFAULT_YEAR);
+        $month = (int) ($starTime['month'] ?? self::DEFAULT_MONTH);
+        $day = (int) ($starTime['day'] ?? self::DEFAULT_DAY);
+        $hour = (int) ($starTime['hour'] ?? self::DEFAULT_HOUR);
+        $minute = (int) ($starTime['minute'] ?? self::DEFAULT_MINUTE);
+
+        $totalDays = ($year * 360) + (($month - 1) * self::DAYS_PER_MONTH) + ($day - 1);
+
+        return ($totalDays * self::MINUTES_PER_DAY) + ($hour * 60) + $minute;
+    }
+
+    /**
+     * @return array{year: int, month: int, day: int, hour: int, minute: int}
+     */
+    public static function fromTimestamp(int $timestamp): array
+    {
+        $minuteOfDay = (($timestamp % self::MINUTES_PER_DAY) + self::MINUTES_PER_DAY) % self::MINUTES_PER_DAY;
+        $totalDays = intdiv($timestamp - $minuteOfDay, self::MINUTES_PER_DAY);
+
+        $dayOfYear = (($totalDays % 360) + 360) % 360;
+        $year = intdiv($totalDays - $dayOfYear, 360);
+        $month = intdiv($dayOfYear, self::DAYS_PER_MONTH) + 1;
+        $day = ($dayOfYear % self::DAYS_PER_MONTH) + 1;
+
+        return [
+            'year' => $year,
+            'month' => $month,
+            'day' => $day,
+            'hour' => intdiv($minuteOfDay, 60),
+            'minute' => $minuteOfDay % 60,
+        ];
+    }
+
+    public static function seasonForMonth(int $month): string
+    {
+        return match (true) {
+            $month >= 3 && $month <= 5 => '春',
+            $month >= 6 && $month <= 8 => '夏',
+            $month >= 9 && $month <= 11 => '秋',
+            default => '冬',
+        };
+    }
+
+    public static function timeOfDayForHour(int $hour): string
+    {
+        return match (true) {
+            $hour >= 5 && $hour <= 9 => '清晨',
+            $hour >= 10 && $hour <= 15 => '正午',
+            $hour >= 16 && $hour <= 19 => '黃昏',
+            default => '深夜',
+        };
+    }
+
+    /**
+     * Derive birth star year and timestamp by subtracting age from starting star time.
+     *
+     * @param  array{year: int, month: int, day: int, hour: int, minute: int}  $start
+     * @return array{birth_star_year: int, birth_star_timestamp: int}
+     */
+    public static function deriveBirth(array $start, int $age): array
+    {
+        $safeAge = max(1, $age);
+        $startTs = self::toTimestamp($start);
+
+        return [
+            'birth_star_year' => $start['year'] - $safeAge,
+            'birth_star_timestamp' => $startTs - ($safeAge * self::MINUTES_PER_YEAR),
+        ];
+    }
+
+    public static function calculateAge(int $birthTimestamp, int $currentTimestamp): int
+    {
+        if ($currentTimestamp <= $birthTimestamp) {
+            return 1;
+        }
+
+        return max(1, intdiv($currentTimestamp - $birthTimestamp, self::MINUTES_PER_YEAR));
+    }
+
+    /**
+     * @param  array{year: int, month: int, day: int, hour: int, minute: int}  $starTime
+     */
+    public static function formatDisplay(array $starTime, ?int $yearOffset = null, ?string $eraLabel = null): string
+    {
+        $season = self::seasonForMonth($starTime['month']);
+        $base = sprintf(
+            '星歷 %d 年 %d 月 %d 日 %02d:%02d（%s）',
+            $starTime['year'],
+            $starTime['month'],
+            $starTime['day'],
+            $starTime['hour'],
+            $starTime['minute'],
+            $season,
+        );
+
+        if ($yearOffset !== null && $eraLabel !== null && $yearOffset !== 0) {
+            $localYear = $starTime['year'] + $yearOffset;
+            return sprintf('%s · %s %d 年', $base, $eraLabel, $localYear);
+        }
+
+        return $base;
+    }
+}

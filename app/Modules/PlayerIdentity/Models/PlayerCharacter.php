@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\PlayerIdentity\Models;
 
+use App\Modules\PlayerIdentity\Support\StarCalendar;
 use Illuminate\Database\Eloquent\Model;
 
 final class PlayerCharacter extends Model
@@ -25,8 +26,17 @@ final class PlayerCharacter extends Model
         'user_sub',
         'name',
         'is_active',
+        'appearance_template',
         'visibility_profile',
         'identity_card',
+        'starting_star_time',
+        'current_star_time',
+        'current_star_timestamp',
+        'birth_star_year',
+        'birth_star_timestamp',
+        'age',
+        'suspected_fields',
+        'card_history',
     ];
 
     protected function casts(): array
@@ -35,6 +45,14 @@ final class PlayerCharacter extends Model
             'is_active' => 'boolean',
             'visibility_profile' => 'array',
             'identity_card' => 'array',
+            'starting_star_time' => 'array',
+            'current_star_time' => 'array',
+            'current_star_timestamp' => 'integer',
+            'birth_star_year' => 'integer',
+            'birth_star_timestamp' => 'integer',
+            'age' => 'integer',
+            'suspected_fields' => 'array',
+            'card_history' => 'array',
         ];
     }
 
@@ -44,21 +62,32 @@ final class PlayerCharacter extends Model
      *     user_sub: string,
      *     name: string,
      *     is_active: bool,
+     *     appearance_template: string,
+     *     age: int,
+     *     birth_star_year: int,
+     *     birth_star_timestamp: int,
+     *     starting_star_time: array{year: int, month: int, day: int, hour: int, minute: int},
+     *     current_star_time: array{year: int, month: int, day: int, hour: int, minute: int},
+     *     current_star_timestamp: int,
      *     visibility_profile: array{
      *         race: string,
+     *         gender: string,
      *         body_type: string,
+     *         appearance_template: string,
      *         appearance_notes: string,
-     *         visible_equipment: list<array{value: string, status: string, recorded_at: ?string, note: ?string}>
+     *         visible_equipment: list<array{value: string, status: string, recorded_at: ?string, recorded_star_time: ?array<string, int>, note: ?string}>
      *     },
      *     identity_card: array{
-     *         names: list<array{value: string, status: string, recorded_at: ?string, note: ?string}>,
-     *         origins: list<array{value: string, status: string, recorded_at: ?string, note: ?string}>,
-     *         titles: list<array{value: string, status: string, recorded_at: ?string, note: ?string}>,
-     *         skills: list<array{value: string, status: string, recorded_at: ?string, note: ?string}>,
-     *         passives: list<array{value: string, status: string, recorded_at: ?string, note: ?string}>,
-     *         items: list<array{value: string, status: string, recorded_at: ?string, note: ?string}>,
+     *         names: list<array{value: string, status: string, recorded_at: ?string, recorded_star_time: ?array<string, int>, note: ?string}>,
+     *         origins: list<array{value: string, status: string, recorded_at: ?string, recorded_star_time: ?array<string, int>, note: ?string}>,
+     *         titles: list<array{value: string, status: string, recorded_at: ?string, recorded_star_time: ?array<string, int>, note: ?string}>,
+     *         skills: list<array{value: string, status: string, recorded_at: ?string, recorded_star_time: ?array<string, int>, note: ?string}>,
+     *         passives: list<array{value: string, status: string, recorded_at: ?string, recorded_star_time: ?array<string, int>, note: ?string}>,
+     *         items: list<array{value: string, status: string, recorded_at: ?string, recorded_star_time: ?array<string, int>, note: ?string}>,
      *         backstory: string
      *     },
+     *     suspected_fields: array<string, mixed>,
+     *     card_history: list<array<string, mixed>>,
      *     created_at: ?string,
      *     updated_at: ?string
      * }
@@ -67,6 +96,18 @@ final class PlayerCharacter extends Model
     {
         $vis = is_array($this->visibility_profile) ? $this->visibility_profile : [];
         $card = is_array($this->identity_card) ? $this->identity_card : [];
+        $defaultStart = StarCalendar::defaultStartTime();
+        $startTime = is_array($this->starting_star_time)
+            ? StarCalendar::normalize($this->starting_star_time)
+            : $defaultStart;
+        $currentTime = is_array($this->current_star_time)
+            ? StarCalendar::normalize($this->current_star_time)
+            : $startTime;
+        $currentTs = $this->current_star_timestamp ? (int) $this->current_star_timestamp : StarCalendar::toTimestamp($currentTime);
+        $age = $this->age ? (int) $this->age : 20;
+        $birthYear = $this->birth_star_year !== null ? (int) $this->birth_star_year : ($startTime['year'] - $age);
+        $birthTs = $this->birth_star_timestamp ? (int) $this->birth_star_timestamp : StarCalendar::deriveBirth($startTime, $age)['birth_star_timestamp'];
+        $template = (string) ($this->appearance_template ?: ($vis['appearance_template'] ?? 'ordinary'));
 
         $appearanceNotes = trim((string) ($vis['appearance_notes'] ?? ''));
         if ($appearanceNotes === '') {
@@ -78,9 +119,18 @@ final class PlayerCharacter extends Model
             'user_sub' => (string) $this->user_sub,
             'name' => (string) $this->name,
             'is_active' => (bool) $this->is_active,
+            'appearance_template' => $template,
+            'age' => $age,
+            'birth_star_year' => $birthYear,
+            'birth_star_timestamp' => $birthTs,
+            'starting_star_time' => $startTime,
+            'current_star_time' => $currentTime,
+            'current_star_timestamp' => $currentTs,
             'visibility_profile' => [
                 'race' => (string) ($vis['race'] ?? '人類'),
-                'body_type' => (string) ($vis['body_type'] ?? ''),
+                'gender' => (string) ($vis['gender'] ?? '未指定'),
+                'body_type' => (string) ($vis['body_type'] ?? '一般體型'),
+                'appearance_template' => $template,
                 'appearance_notes' => $appearanceNotes,
                 'visible_equipment' => self::normalizeEntryList($vis['visible_equipment'] ?? []),
             ],
@@ -93,16 +143,18 @@ final class PlayerCharacter extends Model
                 'items' => self::normalizeEntryList($card['items'] ?? []),
                 'backstory' => (string) ($card['backstory'] ?? ''),
             ],
+            'suspected_fields' => is_array($this->suspected_fields) ? $this->suspected_fields : [],
+            'card_history' => is_array($this->card_history) ? array_values($this->card_history) : [],
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
     }
 
     /**
-     * Normalize either legacy BOB-5 string tags or BOB-6 timestamped entries into canonical CardEntry format.
+     * Normalize either legacy BOB-5 string tags or BOB-6/BOB-9 timestamped entries into canonical CardEntry format.
      *
      * @param  mixed  $raw
-     * @return list<array{value: string, status: string, recorded_at: ?string, note: ?string}>
+     * @return list<array{value: string, status: string, recorded_at: ?string, recorded_star_time: ?array<string, int>, note: ?string}>
      */
     public static function normalizeEntryList(mixed $raw): array
     {
@@ -121,6 +173,7 @@ final class PlayerCharacter extends Model
                     'value' => $val,
                     'status' => self::STATUS_CONFIRMED,
                     'recorded_at' => null,
+                    'recorded_star_time' => null,
                     'note' => null,
                 ];
                 continue;
@@ -138,6 +191,9 @@ final class PlayerCharacter extends Model
                 $recordedAt = isset($item['recorded_at']) && trim((string) $item['recorded_at']) !== ''
                     ? trim((string) $item['recorded_at'])
                     : null;
+                $recordedStarTime = isset($item['recorded_star_time']) && is_array($item['recorded_star_time'])
+                    ? StarCalendar::normalize($item['recorded_star_time'])
+                    : null;
                 $note = isset($item['note']) && trim((string) $item['note']) !== ''
                     ? trim((string) $item['note'])
                     : null;
@@ -146,6 +202,7 @@ final class PlayerCharacter extends Model
                     'value' => $val,
                     'status' => $status,
                     'recorded_at' => $recordedAt,
+                    'recorded_star_time' => $recordedStarTime,
                     'note' => $note,
                 ];
             }

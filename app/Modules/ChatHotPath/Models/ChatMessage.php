@@ -22,9 +22,11 @@ final class ChatMessage extends Model
         'sender_type',
         'sender_id',
         'sender_name',
+        'character_id',
         'content',
         'attachment_url',
         'scene_snapshot',
+        'star_timestamp',
         'created_at',
     ];
 
@@ -32,6 +34,7 @@ final class ChatMessage extends Model
     {
         return [
             'scene_snapshot' => 'array',
+            'star_timestamp' => 'integer',
             'created_at' => 'immutable_datetime',
         ];
     }
