@@ -6,6 +6,7 @@ namespace App\Modules\ChatHotPath\Services;
 
 use App\Modules\ChatHotPath\Contracts\MessageCacheInterface;
 use App\Modules\ChatHotPath\Contracts\MessageRepositoryInterface;
+use App\Support\Tracing\OtlpTracer;
 
 final class ChatHotPathService
 {
@@ -14,6 +15,7 @@ final class ChatHotPathService
     public function __construct(
         private readonly MessageRepositoryInterface $repository,
         private readonly MessageCacheInterface $cache,
+        private readonly OtlpTracer $tracer,
     ) {}
 
     /**
@@ -33,17 +35,37 @@ final class ChatHotPathService
         $rows = null;
 
         if ($isHotLatestQuery) {
-            $rows = $this->cache->getLatest($roomId, $limit);
+            $rows = $this->tracer->traceChild(
+                'redis.hot_cache.get',
+                ['db.system' => 'redis', 'chat.room_id' => $roomId],
+                fn (): ?array => $this->cache->getLatest($roomId, $limit),
+            );
             if ($rows !== null) {
                 $cacheHit = true;
             }
         }
 
         if ($rows === null) {
-            $rows = $this->repository->fetchCursorPage($roomId, $beforeId, $limit);
+            $rows = $this->tracer->traceChild(
+                'tidb.cursor_query',
+                [
+                    'db.system' => 'mysql',
+                    'db.name' => (string) config('database.connections.mysql.database', 'azurlane'),
+                    'db.operation' => 'SELECT',
+                    'db.sql.table' => 'chat_messages',
+                    'chat.room_id' => $roomId,
+                ],
+                fn (): array => $this->repository->fetchCursorPage($roomId, $beforeId, $limit),
+            );
 
             if ($isHotLatestQuery) {
-                $this->cache->putLatest($roomId, $limit, $rows);
+                $this->tracer->traceChild(
+                    'redis.hot_cache.put',
+                    ['db.system' => 'redis', 'chat.room_id' => $roomId],
+                    function () use ($roomId, $limit, $rows): void {
+                        $this->cache->putLatest($roomId, $limit, $rows);
+                    },
+                );
             }
         }
 
