@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Modules\ChatHotPath\Http\Controllers\HealthController;
 use App\Modules\ChatHotPath\Http\Controllers\MessageController;
 use App\Modules\MediaStorage\Http\Controllers\UploadController;
+use App\Modules\PlayerIdentity\Http\Controllers\CharacterController;
+use App\Modules\PlayerIdentity\Http\Controllers\NpcKnowledgeController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/healthz', HealthController::class);
@@ -14,4 +16,19 @@ Route::prefix('v1')->group(function (): void {
         ->where('roomId', '[A-Za-z0-9_-]+');
 
     Route::post('/uploads/presign', [UploadController::class, 'presign']);
+
+    Route::get('/characters', [CharacterController::class, 'index']);
+    Route::post('/characters', [CharacterController::class, 'store']);
+    Route::patch('/characters/{id}', [CharacterController::class, 'update'])
+        ->where('id', '[A-Za-z0-9]{10,32}');
+    Route::post('/characters/{id}/activate', [CharacterController::class, 'activate'])
+        ->where('id', '[A-Za-z0-9]{10,32}');
+
+    Route::get('/characters/{id}/npc-knowledge', [NpcKnowledgeController::class, 'index'])
+        ->where('id', '[A-Za-z0-9]{10,32}');
+    Route::post('/characters/{id}/npc-knowledge', [NpcKnowledgeController::class, 'store'])
+        ->where('id', '[A-Za-z0-9]{10,32}');
+    Route::delete('/characters/{id}/npc-knowledge/{knowledgeId}', [NpcKnowledgeController::class, 'destroy'])
+        ->where('id', '[A-Za-z0-9]{10,32}')
+        ->where('knowledgeId', '[A-Za-z0-9]{10,32}');
 });
