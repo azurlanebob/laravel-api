@@ -35,9 +35,12 @@ final class ChatHotPathTest extends TestCase
             ChatMessage::query()->create([
                 'id' => "01JFMESSAGE000000000000{$suffix}",
                 'room_id' => 'room-general',
-                'sender_id' => 'user-1',
+                'sender_type' => $suffix === '005' ? 'narrator' : 'npc',
+                'sender_id' => $suffix === '005' ? 'narrator' : 'npc-innkeeper',
+                'sender_name' => $suffix === '005' ? '場景旁白' : '老闆娘・艾琳',
                 'content' => "Message {$suffix}",
                 'attachment_url' => $suffix === '005' ? 'https://r2.azurlane.uk/img.png' : null,
+                'scene_snapshot' => ['location' => '港邊酒館', 'weather' => '微風轉涼'],
                 'created_at' => $baseTime->copy()->addSeconds($idx),
             ]);
         }
