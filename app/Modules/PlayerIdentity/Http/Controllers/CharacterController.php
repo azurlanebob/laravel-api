@@ -24,7 +24,7 @@ final class CharacterController
         }
 
         return response()->json(
-            $this->service->listCharacters($user->sub, $user->name),
+            $this->service->listCharacters($user->sub),
         );
     }
 
@@ -35,7 +35,10 @@ final class CharacterController
             return response()->json(['message' => 'Authentication required.'], 401);
         }
 
-        $validated = $request->validate($this->characterRules(requireName: true));
+        $validated = $request->validate([
+            'activate' => ['sometimes', 'boolean'],
+            'appearance_template' => ['sometimes', 'string', 'in:ordinary,traveler,rugged,elegant'],
+        ]);
 
         return response()->json(
             ['data' => $this->service->createCharacter($user->sub, $validated)],
@@ -50,11 +53,9 @@ final class CharacterController
             return response()->json(['message' => 'Authentication required.'], 401);
         }
 
-        $validated = $request->validate($this->characterRules(requireName: false));
-
         return response()->json([
-            'data' => $this->service->updateCharacter($user->sub, $id, $validated),
-        ]);
+            'message' => '身份卡已鎖定唯讀，所有名稱、能力與經歷只能透過聊天故事自然更新。',
+        ], 403);
     }
 
     public function activate(Request $request, string $id): JsonResponse
@@ -67,34 +68,5 @@ final class CharacterController
         return response()->json([
             'data' => $this->service->activateCharacter($user->sub, $id),
         ]);
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function characterRules(bool $requireName): array
-    {
-        return [
-            'name' => [$requireName ? 'required' : 'sometimes', 'string', 'max:64'],
-            'activate' => ['sometimes', 'boolean'],
-            'visibility_profile' => ['sometimes', 'array'],
-            'visibility_profile.race' => ['sometimes', 'nullable', 'string', 'max:64'],
-            'visibility_profile.body_type' => ['sometimes', 'nullable', 'string', 'max:64'],
-            'visibility_profile.appearance_notes' => ['sometimes', 'nullable', 'string', 'max:300'],
-            'visibility_profile.visible_equipment' => ['sometimes', 'array', 'max:20'],
-            'visibility_profile.visible_equipment.*' => ['string', 'max:64'],
-            'identity_card' => ['sometimes', 'array'],
-            'identity_card.origins' => ['sometimes', 'array', 'max:20'],
-            'identity_card.origins.*' => ['string', 'max:64'],
-            'identity_card.titles' => ['sometimes', 'array', 'max:20'],
-            'identity_card.titles.*' => ['string', 'max:64'],
-            'identity_card.skills' => ['sometimes', 'array', 'max:30'],
-            'identity_card.skills.*' => ['string', 'max:64'],
-            'identity_card.passives' => ['sometimes', 'array', 'max:30'],
-            'identity_card.passives.*' => ['string', 'max:64'],
-            'identity_card.items' => ['sometimes', 'array', 'max:30'],
-            'identity_card.items.*' => ['string', 'max:64'],
-            'identity_card.backstory' => ['sometimes', 'nullable', 'string', 'max:1000'],
-        ];
     }
 }

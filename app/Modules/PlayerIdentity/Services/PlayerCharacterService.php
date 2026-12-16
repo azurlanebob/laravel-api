@@ -14,21 +14,51 @@ use Illuminate\Support\Str;
 
 final class PlayerCharacterService
 {
+    public const string DEFAULT_NAME = '無名旅人';
+
+    /**
+     * Whitelisted first-glance appearance templates for character creation.
+     *
+     * @var array<string, array{race: string, body_type: string, appearance_notes: string}>
+     */
+    private const array APPEARANCE_TEMPLATES = [
+        'ordinary' => [
+            'race' => '人類',
+            'body_type' => '',
+            'appearance_notes' => '一般長相',
+        ],
+        'traveler' => [
+            'race' => '人類',
+            'body_type' => '勻稱',
+            'appearance_notes' => '風塵僕僕的旅裝，神色平靜',
+        ],
+        'rugged' => [
+            'race' => '人類',
+            'body_type' => '高大結實',
+            'appearance_notes' => '神色沉穩、略帶風霜的冒險者氣息',
+        ],
+        'elegant' => [
+            'race' => '人類',
+            'body_type' => '修長',
+            'appearance_notes' => '衣著整潔得體，舉止從容',
+        ],
+    ];
+
     public function __construct(
         private readonly OtlpTracer $tracer,
     ) {}
 
     /**
-     * List all characters belonging to a user, provisioning a minimalist "旅人" starter if none exist.
+     * List all characters belonging to a user, provisioning a minimalist "無名旅人" starter if none exist.
      *
      * @return array{data: list<array<string, mixed>>, active_character_id: string}
      */
-    public function listCharacters(string $userSub, string $defaultName = '無名旅人'): array
+    public function listCharacters(string $userSub): array
     {
         return $this->tracer->traceChild(
             'tidb.player_characters.list',
             ['db.system' => 'mysql', 'db.operation' => 'SELECT', 'db.sql.table' => 'player_characters'],
-            function () use ($userSub, $defaultName): array {
+            function () use ($userSub): array {
                 $characters = PlayerCharacter::query()
                     ->where('user_sub', $userSub)
                     ->orderByDesc('is_active')
@@ -36,7 +66,7 @@ final class PlayerCharacterService
                     ->get();
 
                 if ($characters->isEmpty()) {
-                    $starter = $this->createMinimalistStarter($userSub, $defaultName);
+                    $starter = $this->createMinimalistStarter($userSub);
                     return [
                         'data' => [$starter->toContractArray()],
                         'active_character_id' => (string) $starter->id,
@@ -61,7 +91,8 @@ final class PlayerCharacterService
     }
 
     /**
-     * Create a new character for the user and optionally activate it.
+     * Create a new nameless minimalist character for the user and optionally activate it.
+     * Player-supplied names, skills, titles, or custom identity fields are ignored per canonical rules.
      *
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
@@ -78,14 +109,11 @@ final class PlayerCharacterService
                     $shouldActivate = true;
                 }
 
-                $visibility = $this->normalizeVisibilityProfile($input['visibility_profile'] ?? [], $this->defaultVisibilityProfile());
-                $identityCard = $this->normalizeIdentityCard($input['identity_card'] ?? [], $this->defaultIdentityCard());
-                $name = mb_substr(trim((string) ($input['name'] ?? '無名旅人')), 0, 64);
-                if ($name === '') {
-                    $name = '無名旅人';
-                }
+                $templateKey = isset($input['appearance_template']) ? (string) $input['appearance_template'] : 'ordinary';
+                $visibility = $this->visibilityFromTemplate($templateKey);
+                $identityCard = $this->defaultIdentityCard();
 
-                $character = DB::transaction(function () use ($userSub, $name, $shouldActivate, $visibility, $identityCard): PlayerCharacter {
+                $character = DB::transaction(function () use ($userSub, $shouldActivate, $visibility, $identityCard): PlayerCharacter {
                     if ($shouldActivate) {
                         PlayerCharacter::query()
                             ->where('user_sub', $userSub)
@@ -95,54 +123,12 @@ final class PlayerCharacterService
                     return PlayerCharacter::query()->create([
                         'id' => strtoupper((string) Str::ulid()),
                         'user_sub' => $userSub,
-                        'name' => $name,
+                        'name' => self::DEFAULT_NAME,
                         'is_active' => $shouldActivate,
                         'visibility_profile' => $visibility,
                         'identity_card' => $identityCard,
                     ]);
                 });
-
-                return $character->toContractArray();
-            },
-        );
-    }
-
-    /**
-     * Update an existing character's name, visibility profile, or identity card.
-     *
-     * @param  array<string, mixed>  $input
-     * @return array<string, mixed>
-     */
-    public function updateCharacter(string $userSub, string $characterId, array $input): array
-    {
-        return $this->tracer->traceChild(
-            'tidb.player_characters.update',
-            ['db.system' => 'mysql', 'db.operation' => 'UPDATE', 'db.sql.table' => 'player_characters'],
-            function () use ($userSub, $characterId, $input): array {
-                $character = $this->findOwnedCharacterOrFail($userSub, $characterId);
-
-                if (array_key_exists('name', $input)) {
-                    $name = mb_substr(trim((string) $input['name']), 0, 64);
-                    if ($name !== '') {
-                        $character->name = $name;
-                    }
-                }
-
-                if (isset($input['visibility_profile']) && is_array($input['visibility_profile'])) {
-                    $existingVis = is_array($character->visibility_profile)
-                        ? $character->visibility_profile
-                        : $this->defaultVisibilityProfile();
-                    $character->visibility_profile = $this->normalizeVisibilityProfile($input['visibility_profile'], $existingVis);
-                }
-
-                if (isset($input['identity_card']) && is_array($input['identity_card'])) {
-                    $existingCard = is_array($character->identity_card)
-                        ? $character->identity_card
-                        : $this->defaultIdentityCard();
-                    $character->identity_card = $this->normalizeIdentityCard($input['identity_card'], $existingCard);
-                }
-
-                $character->save();
 
                 return $character->toContractArray();
             },
@@ -275,118 +261,61 @@ final class PlayerCharacterService
         return $character;
     }
 
-    private function createMinimalistStarter(string $userSub, string $defaultName): PlayerCharacter
+    private function createMinimalistStarter(string $userSub): PlayerCharacter
     {
-        $name = mb_substr(trim($defaultName), 0, 64);
-        if ($name === '') {
-            $name = '無名旅人';
-        }
-
         return PlayerCharacter::query()->create([
             'id' => strtoupper((string) Str::ulid()),
             'user_sub' => $userSub,
-            'name' => $name,
+            'name' => self::DEFAULT_NAME,
             'is_active' => true,
-            'visibility_profile' => $this->defaultVisibilityProfile(),
+            'visibility_profile' => $this->visibilityFromTemplate('ordinary'),
             'identity_card' => $this->defaultIdentityCard(),
         ]);
     }
 
     /**
-     * @return array{race: string, body_type: string, appearance_notes: string, visible_equipment: list<string>}
+     * @return array{race: string, body_type: string, appearance_notes: string, visible_equipment: list<mixed>}
      */
-    private function defaultVisibilityProfile(): array
+    private function visibilityFromTemplate(string $templateKey): array
     {
+        $tpl = self::APPEARANCE_TEMPLATES[$templateKey] ?? self::APPEARANCE_TEMPLATES['ordinary'];
+
         return [
-            'race' => '人類',
-            'body_type' => '',
-            'appearance_notes' => '',
+            'race' => $tpl['race'],
+            'body_type' => $tpl['body_type'],
+            'appearance_notes' => $tpl['appearance_notes'],
             'visible_equipment' => [],
         ];
     }
 
     /**
-     * @return array{origins: list<string>, titles: list<string>, skills: list<string>, passives: list<string>, items: list<string>, backstory: string}
+     * @return array{
+     *     names: list<mixed>,
+     *     origins: list<array{value: string, status: string, recorded_at: string, note: string}>,
+     *     titles: list<mixed>,
+     *     skills: list<mixed>,
+     *     passives: list<mixed>,
+     *     items: list<mixed>,
+     *     backstory: string
+     * }
      */
     private function defaultIdentityCard(): array
     {
         return [
-            'origins' => ['旅人'],
+            'names' => [],
+            'origins' => [
+                [
+                    'value' => '旅人',
+                    'status' => PlayerCharacter::STATUS_CONFIRMED,
+                    'recorded_at' => Carbon::now('UTC')->toIso8601String(),
+                    'note' => '初入世界的起始身分',
+                ],
+            ],
             'titles' => [],
             'skills' => [],
             'passives' => [],
             'items' => [],
             'backstory' => '',
         ];
-    }
-
-    /**
-     * @param  mixed  $patch
-     * @param  array<string, mixed>  $base
-     * @return array{race: string, body_type: string, appearance_notes: string, visible_equipment: list<string>}
-     */
-    private function normalizeVisibilityProfile(mixed $patch, array $base): array
-    {
-        $in = is_array($patch) ? $patch : [];
-        $merged = array_merge($base, $in);
-
-        $race = mb_substr(trim((string) ($merged['race'] ?? '人類')), 0, 64);
-        if ($race === '') {
-            $race = '人類';
-        }
-
-        return [
-            'race' => $race,
-            'body_type' => mb_substr(trim((string) ($merged['body_type'] ?? '')), 0, 64),
-            'appearance_notes' => mb_substr(trim((string) ($merged['appearance_notes'] ?? '')), 0, 300),
-            'visible_equipment' => $this->normalizeTags($merged['visible_equipment'] ?? [], 20, 64),
-        ];
-    }
-
-    /**
-     * @param  mixed  $patch
-     * @param  array<string, mixed>  $base
-     * @return array{origins: list<string>, titles: list<string>, skills: list<string>, passives: list<string>, items: list<string>, backstory: string}
-     */
-    private function normalizeIdentityCard(mixed $patch, array $base): array
-    {
-        $in = is_array($patch) ? $patch : [];
-        $merged = array_merge($base, $in);
-
-        return [
-            'origins' => $this->normalizeTags($merged['origins'] ?? [], 20, 64),
-            'titles' => $this->normalizeTags($merged['titles'] ?? [], 20, 64),
-            'skills' => $this->normalizeTags($merged['skills'] ?? [], 30, 64),
-            'passives' => $this->normalizeTags($merged['passives'] ?? [], 30, 64),
-            'items' => $this->normalizeTags($merged['items'] ?? [], 30, 64),
-            'backstory' => mb_substr(trim((string) ($merged['backstory'] ?? '')), 0, 1000),
-        ];
-    }
-
-    /**
-     * @param  mixed  $raw
-     * @return list<string>
-     */
-    private function normalizeTags(mixed $raw, int $maxCount, int $maxLength): array
-    {
-        if (! is_array($raw)) {
-            return [];
-        }
-
-        $seen = [];
-        $out = [];
-        foreach ($raw as $item) {
-            $clean = mb_substr(trim((string) $item), 0, $maxLength);
-            if ($clean === '' || isset($seen[$clean])) {
-                continue;
-            }
-            $seen[$clean] = true;
-            $out[] = $clean;
-            if (count($out) >= $maxCount) {
-                break;
-            }
-        }
-
-        return $out;
     }
 }
