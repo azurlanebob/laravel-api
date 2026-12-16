@@ -45,6 +45,11 @@ final class CharacterController
             'starting_star_time.day' => ['required', 'integer', 'min:1', 'max:30'],
             'starting_star_time.hour' => ['required', 'integer', 'min:0', 'max:23'],
             'starting_star_time.minute' => ['required', 'integer', 'min:0', 'max:59'],
+            'appearance_template' => [
+                'sometimes',
+                'string',
+                Rule::in(array_keys(PlayerCharacterService::APPEARANCE_TEMPLATES)),
+            ],
             'visibility_profile' => ['sometimes', 'array'],
             'visibility_profile.race' => ['sometimes', 'string', Rule::in(PlayerCharacterService::RACE_WHITELIST)],
             'visibility_profile.gender' => ['sometimes', 'string', Rule::in(PlayerCharacterService::GENDER_WHITELIST)],
@@ -77,7 +82,7 @@ final class CharacterController
         // Canonical Rule §2.1: Character identity cards are locked read-only once created.
         // Only story-driven extraction in go-chat may append new facts.
         return response()->json([
-            'message' => '身份卡已鎖定為唯讀，僅能透過故事對話演進，無法手動修改。',
+            'message' => '身份卡已鎖定為唯讀，所有名稱、能力與經歷只能透過故事對話自然更新，無法手動修改。',
             'code' => 'IDENTITY_CARD_LOCKED',
             'character_id' => $id,
         ], 403);

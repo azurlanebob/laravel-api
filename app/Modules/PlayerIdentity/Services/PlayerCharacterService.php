@@ -17,15 +17,24 @@ use Illuminate\Support\Str;
 
 final class PlayerCharacterService
 {
-    public const string DEFAULT_CHARACTER_NAME = '無名旅人';
+    public const string DEFAULT_NAME = '無名旅人';
 
-    /** @var array<string, string> */
+    public const string DEFAULT_CHARACTER_NAME = self::DEFAULT_NAME;
+
+    /**
+     * Whitelisted first-glance appearance templates for character creation.
+     *
+     * @var array<string, string>
+     */
     public const array APPEARANCE_TEMPLATES = [
         'ordinary' => '一般長相',
         'travel_worn' => '風塵僕僕的旅裝，神色平靜',
         'noble_refined' => '衣著整潔考究、舉止帶著微光般的貴氣',
         'mysterious_hooded' => '身披深色兜帽斗篷，神態低調難測',
         'rugged_mercenary' => '眉宇間帶著歷練風霜的粗獷輪廓',
+        'traveler' => '風塵僕僕的旅裝，神色平靜',
+        'rugged' => '神色沉穩、略帶風霜的冒險者氣息',
+        'elegant' => '衣著整潔得體，舉止從容',
     ];
 
     /** @var list<string> */
@@ -119,8 +128,8 @@ final class PlayerCharacterService
     }
 
     /**
-     * Create a new character with mandatory Star Calendar start time, unlimited positive age,
-     * and whitelisted first-impression appearance only. Name is always "無名旅人".
+     * Create a new nameless character with mandatory Star Calendar start time, unlimited positive age,
+     * and whitelisted first-impression appearance only. Player-supplied names or skills are ignored.
      *
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
@@ -146,9 +155,15 @@ final class PlayerCharacterService
                 $age = max(1, (int) ($input['age'] ?? 20));
                 $birth = StarCalendar::deriveBirth($startTime, $age);
 
-                $visibility = $this->normalizeWhitelistedVisibility($input['visibility_profile'] ?? []);
+                $rawVis = isset($input['visibility_profile']) && is_array($input['visibility_profile'])
+                    ? $input['visibility_profile']
+                    : [];
+                if (! isset($rawVis['appearance_template']) && isset($input['appearance_template'])) {
+                    $rawVis['appearance_template'] = (string) $input['appearance_template'];
+                }
+                $visibility = $this->normalizeWhitelistedVisibility($rawVis);
                 $appearanceTemplate = $visibility['appearance_template'];
-                $identityCard = $this->defaultIdentityCard();
+                $identityCard = $this->defaultIdentityCard($startTime);
 
                 $history = [
                     [
@@ -183,7 +198,7 @@ final class PlayerCharacterService
                     return PlayerCharacter::query()->create([
                         'id' => strtoupper((string) Str::ulid()),
                         'user_sub' => $userSub,
-                        'name' => self::DEFAULT_CHARACTER_NAME,
+                        'name' => self::DEFAULT_NAME,
                         'is_active' => $shouldActivate,
                         'appearance_template' => $appearanceTemplate,
                         'visibility_profile' => $visibility,
@@ -206,6 +221,7 @@ final class PlayerCharacterService
 
     /**
      * Append-only story-driven identity update (called by internal narrative extraction, never player PATCH).
+     * Writes both BOB-6 CardEntry objects (with Star Calendar timestamp) and BOB-9 card_history.
      *
      * @return array<string, mixed>
      */
@@ -216,6 +232,7 @@ final class PlayerCharacterService
         string $value,
         bool $suspected = false,
         string $source = 'story_dialogue',
+        ?string $note = null,
     ): array {
         $character = $this->findOwnedCharacterOrFail($userSub, $characterId);
         $cleanValue = mb_substr(trim($value), 0, 120);
@@ -232,23 +249,59 @@ final class PlayerCharacterService
         $currentStarTs = $character->current_star_timestamp
             ? (int) $character->current_star_timestamp
             : StarCalendar::toTimestamp($currentStarTime);
+        $nowIso = Carbon::now('UTC')->toIso8601String();
 
         $isContradiction = false;
         if ($field === 'name') {
-            if ($character->name !== self::DEFAULT_CHARACTER_NAME && $character->name !== $cleanValue) {
+            $names = PlayerCharacter::normalizeEntryList($card['names'] ?? []);
+            if ($character->name !== self::DEFAULT_NAME && $character->name !== $cleanValue) {
                 $isContradiction = true;
-            } else {
+                foreach ($names as &$existingName) {
+                    if ($existingName['status'] === PlayerCharacter::STATUS_CONFIRMED) {
+                        $existingName['status'] = PlayerCharacter::STATUS_SUSPECTED;
+                    }
+                }
+                unset($existingName);
+            } elseif ($character->name === self::DEFAULT_NAME) {
                 $character->name = mb_substr($cleanValue, 0, 64);
             }
-            $titles = $this->normalizeTags($card['titles'] ?? [], 30, 64);
-            if (! in_array($cleanValue, $titles, true)) {
-                $titles[] = $cleanValue;
+
+            $finalStatus = ($suspected || $isContradiction)
+                ? PlayerCharacter::STATUS_SUSPECTED
+                : PlayerCharacter::STATUS_CONFIRMED;
+
+            if (! $this->hasEntryValue($names, $cleanValue)) {
+                $names[] = [
+                    'value' => $cleanValue,
+                    'status' => $finalStatus,
+                    'recorded_at' => $nowIso,
+                    'recorded_star_time' => $currentStarTime,
+                    'note' => $note ?? ($isContradiction ? '改口自稱新名字，待確認' : '故事中自報姓名'),
+                ];
+            }
+            $card['names'] = $names;
+
+            $titles = PlayerCharacter::normalizeEntryList($card['titles'] ?? []);
+            if (! $this->hasEntryValue($titles, $cleanValue)) {
+                $titles[] = [
+                    'value' => $cleanValue,
+                    'status' => $finalStatus,
+                    'recorded_at' => $nowIso,
+                    'recorded_star_time' => $currentStarTime,
+                    'note' => $note ?? ($isContradiction ? '與先前記錄稱呼矛盾' : '自報稱呼'),
+                ];
                 $card['titles'] = $titles;
             }
         } elseif (in_array($field, ['origins', 'titles', 'skills', 'passives', 'items'], true)) {
-            $existing = $this->normalizeTags($card[$field] ?? [], 30, 64);
-            if (! in_array($cleanValue, $existing, true)) {
-                $existing[] = $cleanValue;
+            $existing = PlayerCharacter::normalizeEntryList($card[$field] ?? []);
+            if (! $this->hasEntryValue($existing, $cleanValue)) {
+                $existing[] = [
+                    'value' => $cleanValue,
+                    'status' => $suspected ? PlayerCharacter::STATUS_SUSPECTED : PlayerCharacter::STATUS_CONFIRMED,
+                    'recorded_at' => $nowIso,
+                    'recorded_star_time' => $currentStarTime,
+                    'note' => $note,
+                ];
                 $card[$field] = $existing;
             }
         }
@@ -441,11 +494,11 @@ final class PlayerCharacterService
         return PlayerCharacter::query()->create([
             'id' => strtoupper((string) Str::ulid()),
             'user_sub' => $userSub,
-            'name' => self::DEFAULT_CHARACTER_NAME,
+            'name' => self::DEFAULT_NAME,
             'is_active' => true,
             'appearance_template' => 'ordinary',
-            'visibility_profile' => $this->defaultVisibilityProfile(),
-            'identity_card' => $this->defaultIdentityCard(),
+            'visibility_profile' => $this->normalizeWhitelistedVisibility(['appearance_template' => 'ordinary']),
+            'identity_card' => $this->defaultIdentityCard($startTime),
             'starting_star_time' => $startTime,
             'current_star_time' => $startTime,
             'current_star_timestamp' => $startTs,
@@ -468,27 +521,32 @@ final class PlayerCharacterService
     }
 
     /**
-     * @return array{race: string, gender: string, body_type: string, appearance_template: string, appearance_notes: string, visible_equipment: list<string>}
+     * @param  ?array{year: int, month: int, day: int, hour: int, minute: int}  $startTime
+     * @return array{
+     *     names: list<mixed>,
+     *     origins: list<array{value: string, status: string, recorded_at: string, recorded_star_time: array<string, int>, note: string}>,
+     *     titles: list<mixed>,
+     *     skills: list<mixed>,
+     *     passives: list<mixed>,
+     *     items: list<mixed>,
+     *     backstory: string
+     * }
      */
-    private function defaultVisibilityProfile(): array
+    private function defaultIdentityCard(?array $startTime = null): array
     {
-        return [
-            'race' => '人類',
-            'gender' => '未指定',
-            'body_type' => '一般體型',
-            'appearance_template' => 'ordinary',
-            'appearance_notes' => self::APPEARANCE_TEMPLATES['ordinary'],
-            'visible_equipment' => [],
-        ];
-    }
+        $starTime = $startTime ?? StarCalendar::defaultStartTime();
 
-    /**
-     * @return array{origins: list<string>, titles: list<string>, skills: list<string>, passives: list<string>, items: list<string>, backstory: string}
-     */
-    private function defaultIdentityCard(): array
-    {
         return [
-            'origins' => ['旅人'],
+            'names' => [],
+            'origins' => [
+                [
+                    'value' => '旅人',
+                    'status' => PlayerCharacter::STATUS_CONFIRMED,
+                    'recorded_at' => Carbon::now('UTC')->toIso8601String(),
+                    'recorded_star_time' => $starTime,
+                    'note' => '初入世界的起始身分',
+                ],
+            ],
             'titles' => [],
             'skills' => [],
             'passives' => [],
@@ -501,7 +559,7 @@ final class PlayerCharacterService
      * Strictly normalize visibility_profile against whitelisted starter templates.
      *
      * @param  mixed  $raw
-     * @return array{race: string, gender: string, body_type: string, appearance_template: string, appearance_notes: string, visible_equipment: list<string>}
+     * @return array{race: string, gender: string, body_type: string, appearance_template: string, appearance_notes: string, visible_equipment: list<array{value: string, status: string, recorded_at: string, note: string}>}
      */
     private function normalizeWhitelistedVisibility(mixed $raw): array
     {
@@ -527,12 +585,20 @@ final class PlayerCharacterService
             $tpl = 'ordinary';
         }
 
+        $nowIso = Carbon::now('UTC')->toIso8601String();
         $equipment = [];
+        $seenEq = [];
         if (isset($in['visible_equipment']) && is_array($in['visible_equipment'])) {
             foreach ($in['visible_equipment'] as $item) {
-                $clean = trim((string) $item);
-                if (in_array($clean, self::VISIBLE_EQUIPMENT_WHITELIST, true) && ! in_array($clean, $equipment, true)) {
-                    $equipment[] = $clean;
+                $clean = is_array($item) ? trim((string) ($item['value'] ?? '')) : trim((string) $item);
+                if (in_array($clean, self::VISIBLE_EQUIPMENT_WHITELIST, true) && ! isset($seenEq[$clean])) {
+                    $seenEq[$clean] = true;
+                    $equipment[] = [
+                        'value' => $clean,
+                        'status' => PlayerCharacter::STATUS_CONFIRMED,
+                        'recorded_at' => $nowIso,
+                        'note' => '創角初始行裝',
+                    ];
                 }
             }
         }
@@ -548,29 +614,16 @@ final class PlayerCharacterService
     }
 
     /**
-     * @param  mixed  $raw
-     * @return list<string>
+     * @param  list<array{value: string, status: string, recorded_at: ?string, recorded_star_time: ?array<string, int>, note: ?string}>  $entries
      */
-    private function normalizeTags(mixed $raw, int $maxCount, int $maxLength): array
+    private function hasEntryValue(array $entries, string $value): bool
     {
-        if (! is_array($raw)) {
-            return [];
-        }
-
-        $seen = [];
-        $out = [];
-        foreach ($raw as $item) {
-            $clean = mb_substr(trim((string) $item), 0, $maxLength);
-            if ($clean === '' || isset($seen[$clean])) {
-                continue;
-            }
-            $seen[$clean] = true;
-            $out[] = $clean;
-            if (count($out) >= $maxCount) {
-                break;
+        foreach ($entries as $entry) {
+            if (mb_strtolower($entry['value']) === mb_strtolower($value) && $entry['status'] !== PlayerCharacter::STATUS_HISTORICAL) {
+                return true;
             }
         }
 
-        return $out;
+        return false;
     }
 }

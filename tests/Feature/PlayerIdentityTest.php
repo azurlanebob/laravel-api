@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\PlayerIdentity\Models\PlayerCharacter;
 use App\Modules\PlayerIdentity\Services\PlayerCharacterService;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 final class PlayerIdentityTest extends TestCase
@@ -32,6 +34,7 @@ final class PlayerIdentityTest extends TestCase
             'age' => 20,
             'starting_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 18, 'minute' => 30],
         ])->assertStatus(401);
+        $this->patchJson('/v1/characters/01JCHAR0000000000000000001', ['name' => '駭客'])->assertStatus(401);
     }
 
     public function test_calendars_and_regions_endpoint_returns_star_and_orion_calendars(): void
@@ -48,10 +51,11 @@ final class PlayerIdentityTest extends TestCase
 
     public function test_first_login_provisions_nameless_traveler_ignoring_google_name_and_locks_patch(): void
     {
+        // Google JWT carries display name "亞瑟", but canonical rule forbids pre-filling character name
         $token = $this->makeBearerJwt('google-sub-001', '亞瑟');
         $headers = ['Authorization' => "Bearer {$token}"];
 
-        // First call auto-provisions "無名旅人" (never uses Google display name)
+        // First call auto-provisions minimalist "無名旅人" with default "一般長相" and Star Time 1100
         $listRes = $this->getJson('/v1/characters', $headers);
         $listRes
             ->assertOk()
@@ -59,11 +63,14 @@ final class PlayerIdentityTest extends TestCase
             ->assertJsonPath('data.0.name', '無名旅人')
             ->assertJsonPath('data.0.is_active', true)
             ->assertJsonPath('data.0.appearance_template', 'ordinary')
+            ->assertJsonPath('data.0.visibility_profile.race', '人類')
             ->assertJsonPath('data.0.visibility_profile.appearance_notes', '一般長相')
             ->assertJsonPath('data.0.starting_star_time.year', 1100)
             ->assertJsonPath('data.0.age', 20)
             ->assertJsonPath('data.0.birth_star_year', 1080)
-            ->assertJsonPath('data.0.identity_card.origins.0', '旅人');
+            ->assertJsonPath('data.0.identity_card.origins.0.value', '旅人')
+            ->assertJsonPath('data.0.identity_card.origins.0.status', 'confirmed')
+            ->assertJsonPath('data.0.identity_card.origins.0.recorded_star_time.year', 1100);
 
         $firstId = (string) $listRes->json('data.0.id');
         $this->assertSame($firstId, $listRes->json('active_character_id'));
@@ -88,6 +95,7 @@ final class PlayerIdentityTest extends TestCase
                 'visible_equipment' => ['木製旅杖'],
             ],
             'identity_card' => [
+                'titles' => ['天下第一聖騎士'],
                 'skills' => ['禁忌死靈術'],
             ],
         ], $headers);
@@ -100,7 +108,9 @@ final class PlayerIdentityTest extends TestCase
             ->assertJsonPath('data.starting_star_time.month', 3)
             ->assertJsonPath('data.starting_star_time.day', 15)
             ->assertJsonPath('data.visibility_profile.appearance_template', 'mysterious_hooded')
-            ->assertJsonPath('data.identity_card.skills', [])
+            ->assertJsonPath('data.visibility_profile.visible_equipment.0.value', '木製旅杖')
+            ->assertJsonCount(0, 'data.identity_card.titles')
+            ->assertJsonCount(0, 'data.identity_card.skills')
             ->assertJsonPath('data.is_active', true);
 
         $secondId = (string) $createRes->json('data.id');
@@ -120,6 +130,59 @@ final class PlayerIdentityTest extends TestCase
             ->assertJsonPath('data.is_active', true);
     }
 
+    public function test_normalizes_legacy_string_tags_and_story_driven_suspected_and_historical_entries(): void
+    {
+        $headers = ['X-User-Sub' => 'user-legacy', 'X-User-Name' => 'Test'];
+
+        $char = PlayerCharacter::query()->create([
+            'id' => '01JLEGACYCHAR0000000000001',
+            'user_sub' => 'user-legacy',
+            'name' => '亞瑟',
+            'is_active' => true,
+            'visibility_profile' => [
+                'race' => '人類',
+                'body_type' => '勻稱',
+                'appearance_notes' => '',
+                'visible_equipment' => ['生鏽鐵劍'],
+            ],
+            'identity_card' => [
+                'names' => [
+                    ['value' => '亞瑟', 'status' => 'suspected', 'recorded_at' => '2026-12-16T10:00:00Z', 'note' => '先對老闆娘自稱亞瑟'],
+                    ['value' => '雷歐', 'status' => 'suspected', 'recorded_at' => '2026-12-16T10:05:00Z', 'note' => '又對雷恩改口自稱雷歐'],
+                ],
+                'origins' => ['旅人'],
+                'titles' => [
+                    ['value' => '見習劍士', 'status' => 'historical', 'recorded_at' => '2026-12-16T09:00:00Z', 'note' => '初入冒險者公會'],
+                    ['value' => '正式騎士', 'status' => 'confirmed', 'recorded_at' => '2026-12-16T11:00:00Z', 'note' => '晉升騎士'],
+                ],
+                'skills' => ['單手劍術'],
+                'passives' => [],
+                'items' => [],
+                'backstory' => '',
+            ],
+        ]);
+
+        $res = $this->getJson('/v1/characters', $headers)->assertOk();
+        $res->assertJsonPath('data.0.id', $char->id)
+            ->assertJsonPath('data.0.visibility_profile.appearance_notes', '一般長相')
+            ->assertJsonPath('data.0.visibility_profile.visible_equipment.0.value', '生鏽鐵劍')
+            ->assertJsonPath('data.0.visibility_profile.visible_equipment.0.status', 'confirmed')
+            ->assertJsonPath('data.0.identity_card.names.0.value', '亞瑟')
+            ->assertJsonPath('data.0.identity_card.names.0.status', 'suspected')
+            ->assertJsonPath('data.0.identity_card.names.1.value', '雷歐')
+            ->assertJsonPath('data.0.identity_card.names.1.status', 'suspected')
+            ->assertJsonPath('data.0.identity_card.titles.0.status', 'historical')
+            ->assertJsonPath('data.0.identity_card.titles.1.status', 'confirmed')
+            ->assertJsonPath('data.0.identity_card.skills.0.value', '單手劍術');
+
+        // Verify migration seeded NPC personality_profile & life_goal on npcs table
+        $knight = DB::table('npcs')->where('id', 'npc-knight')->first();
+        $this->assertNotNull($knight);
+        $this->assertNotEmpty($knight->life_goal);
+        $profile = json_decode((string) $knight->personality_profile, true);
+        $this->assertSame(85, $profile['suspicion_level']);
+    }
+
     public function test_story_append_only_card_update_preserves_history_and_marks_contradiction_suspected(): void
     {
         $service = app(PlayerCharacterService::class);
@@ -131,11 +194,16 @@ final class PlayerIdentityTest extends TestCase
 
         $updated1 = $service->appendStoryCardEvent('user-story-1', $charId, 'name', '亞瑟');
         $this->assertSame('亞瑟', $updated1['name']);
+        $this->assertSame('亞瑟', $updated1['identity_card']['names'][0]['value']);
+        $this->assertSame('confirmed', $updated1['identity_card']['names'][0]['status']);
+        $this->assertSame(1100, $updated1['identity_card']['names'][0]['recorded_star_time']['year']);
 
         // Claiming a second conflicting name preserves both and marks the conflict as suspected
         $updated2 = $service->appendStoryCardEvent('user-story-1', $charId, 'name', '雷歐');
         $this->assertSame('亞瑟', $updated2['name']);
-        $this->assertContains('雷歐', $updated2['identity_card']['titles']);
+        $this->assertSame('suspected', $updated2['identity_card']['names'][0]['status']);
+        $this->assertSame('雷歐', $updated2['identity_card']['names'][1]['value']);
+        $this->assertSame('suspected', $updated2['identity_card']['names'][1]['status']);
         $this->assertContains('雷歐', $updated2['suspected_fields']['name']);
         $this->assertCount(3, $updated2['card_history']);
         $this->assertTrue($updated2['card_history'][2]['suspected']);
@@ -177,6 +245,17 @@ final class PlayerIdentityTest extends TestCase
             'learned_star_time' => ['year' => 1102, 'month' => 1, 'day' => 1, 'hour' => 8, 'minute' => 0],
         ], $ownerHeaders)->assertCreated();
 
+        // Record suspicion fact for npc-knight (from BOB-6)
+        $this->postJson("/v1/characters/{$charId}/npc-knowledge", [
+            'npc_id' => 'npc-knight',
+            'fact_category' => 'suspicion',
+            'fact_content' => '外觀陰暗卻自稱聖騎士，令人懷疑真實身分',
+            'source_type' => 'observed',
+            'source_actor_name' => '流浪劍士・雷恩',
+            'room_id' => 'tavern-1',
+            'learned_star_time' => ['year' => 1100, 'month' => 3, 'day' => 15, 'hour' => 18, 'minute' => 30],
+        ], $ownerHeaders)->assertCreated();
+
         // Query at character's current time (1100-03-15): future 1102 knowledge is isolated!
         $this->getJson("/v1/characters/{$charId}/npc-knowledge?npc_id=npc-innkeeper", $ownerHeaders)
             ->assertOk()
@@ -184,7 +263,14 @@ final class PlayerIdentityTest extends TestCase
             ->assertJsonPath('data.0.id', $r1->json('data.id'))
             ->assertJsonPath('data.0.learned_star_time.year', 1100);
 
-        // Query as of 1103 returns both
+        // Query npc-knight suspicion record
+        $this->getJson("/v1/characters/{$charId}/npc-knowledge?npc_id=npc-knight", $ownerHeaders)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.fact_category', 'suspicion')
+            ->assertJsonPath('data.0.source_type', 'observed');
+
+        // Query as of 1103 returns both innkeeper records
         $ts1103 = StarCalendar::toTimestamp(['year' => 1103, 'month' => 1, 'day' => 1, 'hour' => 0, 'minute' => 0]);
         $this->getJson("/v1/characters/{$charId}/npc-knowledge?npc_id=npc-innkeeper&as_of_star_timestamp={$ts1103}", $ownerHeaders)
             ->assertOk()

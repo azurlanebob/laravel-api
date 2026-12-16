@@ -44,7 +44,7 @@ final class NpcKnowledgeController
 
         $validated = $request->validate([
             'npc_id' => ['required', 'string', 'max:64'],
-            'fact_category' => ['required', 'string', 'in:identity,skill,passive,equipment,story'],
+            'fact_category' => ['required', 'string', 'in:identity,skill,passive,equipment,story,suspicion'],
             'fact_content' => ['required', 'string', 'max:255'],
             'source_type' => ['required', 'string', 'in:self_disclosed,heard_from_player,heard_from_npc,observed'],
             'source_actor_id' => ['nullable', 'string', 'max:128'],
