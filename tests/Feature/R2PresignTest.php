@@ -10,11 +10,13 @@ final class R2PresignTest extends TestCase
 {
     public function test_presign_generates_sigv4_r2_upload_url_and_cdn_public_url(): void
     {
-        putenv('CLOUDFLARE_R2_ACCOUNT_ID=testaccount123');
-        putenv('CLOUDFLARE_R2_ACCESS_KEY_ID=testaccesskey');
-        putenv('CLOUDFLARE_R2_SECRET_ACCESS_KEY=testsecretkey');
-        putenv('CLOUDFLARE_R2_BUCKET_NAME=azurlane-assets');
-        putenv('CLOUDFLARE_R2_PUBLIC_URL=https://cdn.azurlane.uk');
+        config()->set('services.r2', [
+            'account_id' => 'testaccount123',
+            'access_key_id' => 'testaccesskey',
+            'secret_access_key' => 'testsecretkey',
+            'bucket' => 'azurlane-assets',
+            'public_url' => 'https://cdn.azurlane.uk',
+        ]);
 
         $response = $this->postJson('/v1/uploads/presign', [
             'folder' => 'npcs',

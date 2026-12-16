@@ -31,11 +31,11 @@ final class CloudflareR2Storage implements ObjectStorageInterface
                 'storage.content_type' => $contentType,
             ],
             function () use ($objectKey, $contentType, $expiresInSeconds): array {
-                $accountId = (string) env('CLOUDFLARE_R2_ACCOUNT_ID', '');
-                $accessKey = (string) env('CLOUDFLARE_R2_ACCESS_KEY_ID', '');
-                $secretKey = (string) env('CLOUDFLARE_R2_SECRET_ACCESS_KEY', '');
-                $bucket = (string) env('CLOUDFLARE_R2_BUCKET_NAME', 'azurlane-assets');
-                $publicUrl = rtrim((string) env('CLOUDFLARE_R2_PUBLIC_URL', 'https://cdn.azurlane.uk'), '/');
+                $accountId = (string) (config('services.r2.account_id') ?: env('CLOUDFLARE_R2_ACCOUNT_ID', ''));
+                $accessKey = (string) (config('services.r2.access_key_id') ?: env('CLOUDFLARE_R2_ACCESS_KEY_ID', ''));
+                $secretKey = (string) (config('services.r2.secret_access_key') ?: env('CLOUDFLARE_R2_SECRET_ACCESS_KEY', ''));
+                $bucket = (string) (config('services.r2.bucket') ?: env('CLOUDFLARE_R2_BUCKET_NAME', 'azurlane-assets'));
+                $publicUrl = rtrim((string) (config('services.r2.public_url') ?: env('CLOUDFLARE_R2_PUBLIC_URL', 'https://cdn.azurlane.uk')), '/');
 
                 if ($accountId === '' || $accessKey === '' || $secretKey === '') {
                     throw new RuntimeException('Cloudflare R2 credentials are not configured.');
