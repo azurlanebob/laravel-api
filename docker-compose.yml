@@ -1,0 +1,17 @@
+services:
+  laravel-api:
+    build:
+      context: .
+      target: dev
+    ports:
+      - "8080:8080"
+    volumes:
+      - .:/var/www/html
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr_json
+      OCTANE_SERVER: swoole
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ":memory:"
+    restart: unless-stopped

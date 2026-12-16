@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\ChatHotPath\Http\Controllers;
+
+use App\Modules\ChatHotPath\Services\ChatHotPathService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+final class MessageController
+{
+    public function __construct(
+        private readonly ChatHotPathService $service,
+    ) {}
+
+    public function index(Request $request, string $roomId): JsonResponse
+    {
+        $validated = $request->validate([
+            'before_id' => ['nullable', 'string', 'max:32'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $beforeId = isset($validated['before_id']) ? (string) $validated['before_id'] : null;
+        $limit = isset($validated['limit']) ? (int) $validated['limit'] : 50;
+
+        return response()->json(
+            $this->service->listMessages($roomId, $beforeId, $limit),
+        );
+    }
+}
