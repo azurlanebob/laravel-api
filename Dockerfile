@@ -42,8 +42,11 @@ CMD ["php", "artisan", "octane:start", "--server=swoole", "--host=0.0.0.0", "--p
 # ==============================================================================
 FROM base AS production
 
+ARG APP_VERSION=dev
+
 ENV APP_ENV=production \
     APP_DEBUG=false \
+    APP_VERSION=${APP_VERSION} \
     LOG_CHANNEL=stderr_json \
     OCTANE_SERVER=swoole
 

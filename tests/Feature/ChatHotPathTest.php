@@ -21,7 +21,7 @@ final class ChatHotPathTest extends TestCase
 
         $response
             ->assertOk()
-            ->assertJsonStructure(['status', 'service', 'engine', 'timestamp'])
+            ->assertJsonStructure(['status', 'service', 'engine', 'version', 'timestamp'])
             ->assertJson([
                 'status' => 'ok',
                 'service' => 'chat-hotpath',
