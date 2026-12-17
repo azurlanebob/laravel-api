@@ -16,6 +16,36 @@ final class StarCalendar
 
     public const int DEFAULT_MINUTE = 30;
 
+    /**
+     * Canonical character creation time periods (早上 / 中午 / 下午 / 晚上) mapped to 24-hour clock.
+     *
+     * @var array<string, array{hour: int, minute: int}>
+     */
+    public const array CREATION_TIME_PERIOD_MAP = [
+        'morning' => ['hour' => 8, 'minute' => 0],
+        '早上' => ['hour' => 8, 'minute' => 0],
+        'noon' => ['hour' => 12, 'minute' => 0],
+        '中午' => ['hour' => 12, 'minute' => 0],
+        'afternoon' => ['hour' => 15, 'minute' => 0],
+        '下午' => ['hour' => 15, 'minute' => 0],
+        'evening' => ['hour' => 20, 'minute' => 0],
+        '晚上' => ['hour' => 20, 'minute' => 0],
+    ];
+
+    /**
+     * @var list<string>
+     */
+    public const array CREATION_PERIOD_VALUES = [
+        'morning',
+        'noon',
+        'afternoon',
+        'evening',
+        '早上',
+        '中午',
+        '下午',
+        '晚上',
+    ];
+
     public const int MONTHS_PER_YEAR = 12;
 
     public const int DAYS_PER_MONTH = 30;
@@ -61,6 +91,30 @@ final class StarCalendar
         ]);
 
         return self::fromTimestamp($totalMinutes);
+    }
+
+    /**
+     * Resolve character creation start time from date fields and optional broad time period (早上/中午/下午/晚上).
+     *
+     * @param  array<string, mixed>  $raw
+     * @return array{year: int, month: int, day: int, hour: int, minute: int}
+     */
+    public static function resolveCreationStartTime(array $raw, ?string $topLevelPeriod = null): array
+    {
+        $periodKey = null;
+        if (isset($raw['time_period']) && is_string($raw['time_period']) && $raw['time_period'] !== '') {
+            $periodKey = trim($raw['time_period']);
+        } elseif ($topLevelPeriod !== null && $topLevelPeriod !== '') {
+            $periodKey = trim($topLevelPeriod);
+        }
+
+        if ($periodKey !== null && isset(self::CREATION_TIME_PERIOD_MAP[$periodKey])) {
+            $mapped = self::CREATION_TIME_PERIOD_MAP[$periodKey];
+            $raw['hour'] = $mapped['hour'];
+            $raw['minute'] = $mapped['minute'];
+        }
+
+        return self::normalize($raw);
     }
 
     /**

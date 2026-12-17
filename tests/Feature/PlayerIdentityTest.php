@@ -280,4 +280,48 @@ final class PlayerIdentityTest extends TestCase
         // Ownership isolation: another user gets 404
         $this->getJson("/v1/characters/{$charId}/npc-knowledge", $otherHeaders)->assertStatus(404);
     }
+
+    public function test_character_creation_accepts_date_and_broad_time_period_without_hour_minute(): void
+    {
+        $headers = ['X-User-Sub' => 'user-period-test', 'X-User-Name' => 'Test'];
+
+        $cases = [
+            ['period' => 'morning', 'hour' => 8, 'minute' => 0],
+            ['period' => 'noon', 'hour' => 12, 'minute' => 0],
+            ['period' => 'afternoon', 'hour' => 15, 'minute' => 0],
+            ['period' => 'evening', 'hour' => 20, 'minute' => 0],
+            ['period' => '早上', 'hour' => 8, 'minute' => 0],
+            ['period' => '晚上', 'hour' => 20, 'minute' => 0],
+        ];
+
+        foreach ($cases as $idx => $case) {
+            $res = $this->postJson('/v1/characters', [
+                'age' => 22,
+                'time_period' => $case['period'],
+                'starting_star_time' => [
+                    'year' => 1100,
+                    'month' => 2,
+                    'day' => $idx + 1,
+                ],
+            ], $headers);
+
+            $res->assertCreated()
+                ->assertJsonPath('data.starting_star_time.year', 1100)
+                ->assertJsonPath('data.starting_star_time.month', 2)
+                ->assertJsonPath('data.starting_star_time.day', $idx + 1)
+                ->assertJsonPath('data.starting_star_time.hour', $case['hour'])
+                ->assertJsonPath('data.starting_star_time.minute', $case['minute']);
+        }
+
+        // Invalid time_period must be rejected with 422
+        $this->postJson('/v1/characters', [
+            'age' => 22,
+            'time_period' => 'midnight_snack',
+            'starting_star_time' => [
+                'year' => 1100,
+                'month' => 2,
+                'day' => 1,
+            ],
+        ], $headers)->assertStatus(422);
+    }
 }

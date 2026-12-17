@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\PlayerIdentity\Http\Controllers;
 
 use App\Modules\PlayerIdentity\Services\PlayerCharacterService;
+use App\Modules\PlayerIdentity\Support\StarCalendar;
 use App\Modules\PlayerIdentity\Support\UserContextResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -39,12 +40,14 @@ final class CharacterController
         $validated = $request->validate([
             'activate' => ['sometimes', 'boolean'],
             'age' => ['required', 'integer', 'min:1'],
+            'time_period' => ['sometimes', 'string', Rule::in(StarCalendar::CREATION_PERIOD_VALUES)],
             'starting_star_time' => ['required', 'array'],
             'starting_star_time.year' => ['required', 'integer', 'min:1', 'max:999999'],
             'starting_star_time.month' => ['required', 'integer', 'min:1', 'max:12'],
             'starting_star_time.day' => ['required', 'integer', 'min:1', 'max:30'],
-            'starting_star_time.hour' => ['required', 'integer', 'min:0', 'max:23'],
-            'starting_star_time.minute' => ['required', 'integer', 'min:0', 'max:59'],
+            'starting_star_time.hour' => ['sometimes', 'integer', 'min:0', 'max:23'],
+            'starting_star_time.minute' => ['sometimes', 'integer', 'min:0', 'max:59'],
+            'starting_star_time.time_period' => ['sometimes', 'string', Rule::in(StarCalendar::CREATION_PERIOD_VALUES)],
             'appearance_template' => [
                 'sometimes',
                 'string',
