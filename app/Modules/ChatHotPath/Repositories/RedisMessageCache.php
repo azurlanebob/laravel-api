@@ -15,16 +15,17 @@ final class RedisMessageCache implements MessageCacheInterface
         private readonly CacheRepository $cache,
     ) {}
 
-    public function getLatest(string $roomId, int $limit): ?array
+    public function getLatest(string $roomId, int $limit, string $locale = 'en'): ?array
     {
         try {
-            $cached = $this->cache->get($this->cacheKey($roomId, $limit));
+            $cached = $this->cache->get($this->cacheKey($roomId, $limit, $locale));
 
             return is_array($cached) ? $cached : null;
         } catch (Throwable $e) {
             // Fail-open to TiDB if Redis is temporarily unavailable
             Log::warning('chat_hotpath.cache_read_failed', [
                 'room_id' => $roomId,
+                'locale' => $locale,
                 'error' => $e->getMessage(),
             ]);
 
@@ -32,20 +33,21 @@ final class RedisMessageCache implements MessageCacheInterface
         }
     }
 
-    public function putLatest(string $roomId, int $limit, array $messages, int $ttlSeconds = 60): void
+    public function putLatest(string $roomId, int $limit, array $messages, int $ttlSeconds = 60, string $locale = 'en'): void
     {
         try {
-            $this->cache->put($this->cacheKey($roomId, $limit), $messages, $ttlSeconds);
+            $this->cache->put($this->cacheKey($roomId, $limit, $locale), $messages, $ttlSeconds);
         } catch (Throwable $e) {
             Log::warning('chat_hotpath.cache_write_failed', [
                 'room_id' => $roomId,
+                'locale' => $locale,
                 'error' => $e->getMessage(),
             ]);
         }
     }
 
-    private function cacheKey(string $roomId, int $limit): string
+    private function cacheKey(string $roomId, int $limit, string $locale = 'en'): string
     {
-        return "chat:room:{$roomId}:latest:{$limit}";
+        return "chat:room:{$roomId}:latest:{$limit}:{$locale}";
     }
 }

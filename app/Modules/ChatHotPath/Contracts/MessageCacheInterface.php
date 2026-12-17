@@ -7,16 +7,16 @@ namespace App\Modules\ChatHotPath\Contracts;
 interface MessageCacheInterface
 {
     /**
-     * Retrieve cached hot messages for a room (ordered newest-first).
+     * Retrieve cached hot messages for a room and locale (ordered newest-first).
      *
-     * @return ?list<array{id: string, room_id: string, sender_id: string, content: string, attachment_url: ?string, created_at: string}>
+     * @return ?list<array<string, mixed>>
      */
-    public function getLatest(string $roomId, int $limit): ?array;
+    public function getLatest(string $roomId, int $limit, string $locale = 'en'): ?array;
 
     /**
-     * Cache hot messages for a room.
+     * Cache hot messages for a room and locale.
      *
-     * @param list<array{id: string, room_id: string, sender_id: string, content: string, attachment_url: ?string, created_at: string}> $messages
+     * @param  list<array<string, mixed>>  $messages
      */
-    public function putLatest(string $roomId, int $limit, array $messages, int $ttlSeconds = 60): void;
+    public function putLatest(string $roomId, int $limit, array $messages, int $ttlSeconds = 60, string $locale = 'en'): void;
 }

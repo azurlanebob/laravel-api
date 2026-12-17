@@ -6,6 +6,7 @@ namespace App\Modules\ChatHotPath\Services;
 
 use App\Modules\ChatHotPath\Contracts\MessageCacheInterface;
 use App\Modules\ChatHotPath\Contracts\MessageRepositoryInterface;
+use App\Modules\ChatHotPath\Support\SupportedLocales;
 use App\Support\Tracing\OtlpTracer;
 
 final class ChatHotPathService
@@ -24,12 +25,13 @@ final class ChatHotPathService
      * - Historical path (with before_id): cursor pagination directly against TiDB.
      *
      * @return array{
-     *     data: list<array{id: string, room_id: string, sender_id: string, content: string, attachment_url: ?string, created_at: string}>,
+     *     data: list<array<string, mixed>>,
      *     meta: array{next_cursor: ?string, has_more: bool, cache_hit: bool, engine: string}
      * }
      */
-    public function listMessages(string $roomId, ?string $beforeId, int $limit): array
+    public function listMessages(string $roomId, ?string $beforeId, int $limit, string $locale = 'en'): array
     {
+        $viewerLocale = SupportedLocales::normalize($locale);
         $isHotLatestQuery = $beforeId === null || $beforeId === '';
         $cacheHit = false;
         $rows = null;
@@ -37,8 +39,8 @@ final class ChatHotPathService
         if ($isHotLatestQuery) {
             $rows = $this->tracer->traceChild(
                 'redis.hot_cache.get',
-                ['db.system' => 'redis', 'chat.room_id' => $roomId],
-                fn (): ?array => $this->cache->getLatest($roomId, $limit),
+                ['db.system' => 'redis', 'chat.room_id' => $roomId, 'chat.locale' => $viewerLocale],
+                fn (): ?array => $this->cache->getLatest($roomId, $limit, $viewerLocale),
             );
             if ($rows !== null) {
                 $cacheHit = true;
@@ -54,16 +56,17 @@ final class ChatHotPathService
                     'db.operation' => 'SELECT',
                     'db.sql.table' => 'chat_messages',
                     'chat.room_id' => $roomId,
+                    'chat.locale' => $viewerLocale,
                 ],
-                fn (): array => $this->repository->fetchCursorPage($roomId, $beforeId, $limit),
+                fn (): array => $this->repository->fetchCursorPage($roomId, $beforeId, $limit, $viewerLocale),
             );
 
             if ($isHotLatestQuery) {
                 $this->tracer->traceChild(
                     'redis.hot_cache.put',
-                    ['db.system' => 'redis', 'chat.room_id' => $roomId],
-                    function () use ($roomId, $limit, $rows): void {
-                        $this->cache->putLatest($roomId, $limit, $rows);
+                    ['db.system' => 'redis', 'chat.room_id' => $roomId, 'chat.locale' => $viewerLocale],
+                    function () use ($roomId, $limit, $rows, $viewerLocale): void {
+                        $this->cache->putLatest($roomId, $limit, $rows, 60, $viewerLocale);
                     },
                 );
             }
@@ -72,7 +75,7 @@ final class ChatHotPathService
         $hasMore = count($rows) > $limit;
         $items = $hasMore ? array_slice($rows, 0, $limit) : $rows;
         $lastItem = $items !== [] ? $items[count($items) - 1] : null;
-        $nextCursor = ($hasMore && $lastItem !== null) ? $lastItem['id'] : null;
+        $nextCursor = ($hasMore && $lastItem !== null) ? (string) $lastItem['id'] : null;
 
         return [
             'data' => array_values($items),
