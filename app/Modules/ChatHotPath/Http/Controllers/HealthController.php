@@ -16,6 +16,7 @@ final class HealthController
             'status' => 'ok',
             'service' => 'chat-hotpath',
             'engine' => ChatHotPathService::ENGINE_NAME,
+            'version' => (string) config('app.version', 'dev'),
             'timestamp' => Carbon::now('UTC')->toIso8601String(),
         ]);
     }
