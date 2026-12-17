@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\ChatHotPath\Http\Controllers;
 
 use App\Modules\ChatHotPath\Services\ChatHotPathService;
+use App\Modules\ChatHotPath\Support\SupportedLocales;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -19,13 +20,20 @@ final class MessageController
         $validated = $request->validate([
             'before_id' => ['nullable', 'string', 'max:32'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'locale' => ['nullable', 'string', 'max:32'],
         ]);
 
         $beforeId = isset($validated['before_id']) ? (string) $validated['before_id'] : null;
         $limit = isset($validated['limit']) ? (int) $validated['limit'] : 50;
+        $rawLocale = isset($validated['locale']) && trim((string) $validated['locale']) !== ''
+            ? (string) $validated['locale']
+            : null;
+        $locale = $rawLocale !== null
+            ? SupportedLocales::normalize($rawLocale)
+            : SupportedLocales::fromAcceptLanguage($request->header('Accept-Language'));
 
         return response()->json(
-            $this->service->listMessages($roomId, $beforeId, $limit),
+            $this->service->listMessages($roomId, $beforeId, $limit, $locale),
         );
     }
 }

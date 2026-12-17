@@ -10,7 +10,7 @@ interface MessageRepositoryInterface
      * Fetch up to ($limit + 1) messages in descending ID order for cursor pagination.
      * Never uses SQL OFFSET.
      *
-     * @return list<array{id: string, room_id: string, sender_id: string, content: string, attachment_url: ?string, created_at: string}>
+     * @return list<array<string, mixed>>
      */
-    public function fetchCursorPage(string $roomId, ?string $beforeId, int $limit): array;
+    public function fetchCursorPage(string $roomId, ?string $beforeId, int $limit, string $locale = 'en'): array;
 }

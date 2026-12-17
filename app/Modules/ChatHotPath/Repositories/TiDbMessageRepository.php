@@ -6,11 +6,14 @@ namespace App\Modules\ChatHotPath\Repositories;
 
 use App\Modules\ChatHotPath\Contracts\MessageRepositoryInterface;
 use App\Modules\ChatHotPath\Models\ChatMessage;
+use App\Modules\ChatHotPath\Models\ChatMessageTranslation;
+use App\Modules\ChatHotPath\Support\SupportedLocales;
 
 final class TiDbMessageRepository implements MessageRepositoryInterface
 {
-    public function fetchCursorPage(string $roomId, ?string $beforeId, int $limit): array
+    public function fetchCursorPage(string $roomId, ?string $beforeId, int $limit, string $locale = 'en'): array
     {
+        $viewerLocale = SupportedLocales::normalize($locale);
         $query = ChatMessage::query()
             ->where('room_id', $roomId)
             ->orderByDesc('id');
@@ -20,10 +23,25 @@ final class TiDbMessageRepository implements MessageRepositoryInterface
         }
 
         // Fetch limit + 1 rows to determine `has_more` without running COUNT(*) or OFFSET
-        return $query
+        $messages = $query
             ->limit($limit + 1)
-            ->get()
-            ->map(static fn (ChatMessage $message): array => $message->toContractArray())
+            ->get();
+
+        $translationMap = [];
+        if ($viewerLocale !== SupportedLocales::DEFAULT_LOCALE && $messages->isNotEmpty()) {
+            $ids = $messages->pluck('id')->all();
+            $translationMap = ChatMessageTranslation::query()
+                ->whereIn('message_id', $ids)
+                ->where('locale', $viewerLocale)
+                ->pluck('translated_content', 'message_id')
+                ->all();
+        }
+
+        return $messages
+            ->map(static fn (ChatMessage $message): array => $message->toContractArray(
+                $viewerLocale,
+                isset($translationMap[$message->id]) ? (string) $translationMap[$message->id] : null,
+            ))
             ->values()
             ->all();
     }

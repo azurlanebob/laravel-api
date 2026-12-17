@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Modules\ChatHotPath\Models\ChatMessage;
+use App\Modules\ChatHotPath\Models\ChatMessageTranslation;
+use App\Modules\ChatHotPath\Support\SupportedLocales;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
@@ -95,5 +97,95 @@ final class ChatHotPathTest extends TestCase
     {
         $this->getJson('/v1/rooms/room-general/messages?limit=0')->assertStatus(422);
         $this->getJson('/v1/rooms/room-general/messages?limit=101')->assertStatus(422);
+    }
+
+    public function test_multilingual_resolution_prioritizes_own_original_then_cached_translation_then_pending(): void
+    {
+        $baseTime = Carbon::parse('2026-12-17T03:00:00Z');
+
+        // 1. Japanese player message stored with Canonical English + ja original
+        ChatMessage::query()->create([
+            'id' => '01JFMULTI0000000000000001',
+            'room_id' => 'tavern-1',
+            'sender_type' => 'user',
+            'sender_id' => 'player-ja',
+            'sender_name' => '無名旅人',
+            'source_locale' => 'ja',
+            'content' => 'Good evening, innkeeper!',
+            'original_content' => 'こんばんは、女将さん！',
+            'created_at' => $baseTime,
+        ]);
+
+        // 2. NPC message authored in Canonical English
+        ChatMessage::query()->create([
+            'id' => '01JFMULTI0000000000000002',
+            'room_id' => 'tavern-1',
+            'sender_type' => 'npc',
+            'sender_id' => 'npc-innkeeper',
+            'sender_name' => '老闆娘・艾琳',
+            'source_locale' => 'en',
+            'content' => 'Welcome to the harbor tavern.',
+            'original_content' => null,
+            'created_at' => $baseTime->copy()->addSeconds(5),
+        ]);
+
+        ChatMessageTranslation::query()->create([
+            'message_id' => '01JFMULTI0000000000000001',
+            'locale' => 'zh-TW',
+            'translated_content' => '晚安，老闆娘！',
+            'created_at' => $baseTime,
+        ]);
+        ChatMessageTranslation::query()->create([
+            'message_id' => '01JFMULTI0000000000000002',
+            'locale' => 'zh-TW',
+            'translated_content' => '歡迎來到港邊酒館。',
+            'created_at' => $baseTime->copy()->addSeconds(5),
+        ]);
+
+        // Viewer in ja gets original Japanese for ja message, and pending English for untranslated NPC message
+        $jaRes = $this->getJson('/v1/rooms/tavern-1/messages?locale=ja');
+        $jaRes
+            ->assertOk()
+            ->assertJsonPath('data.0.id', '01JFMULTI0000000000000002')
+            ->assertJsonPath('data.0.content', 'Welcome to the harbor tavern.')
+            ->assertJsonPath('data.0.translation_pending', true)
+            ->assertJsonPath('data.1.id', '01JFMULTI0000000000000001')
+            ->assertJsonPath('data.1.content', 'こんばんは、女将さん！')
+            ->assertJsonPath('data.1.canonical_content', 'Good evening, innkeeper!')
+            ->assertJsonPath('data.1.is_translated', false)
+            ->assertJsonPath('data.1.translation_pending', false);
+
+        // Viewer in zh-TW (via zh-Hant-HK normalization) gets persisted zh-TW translations & separate cache key
+        $twRes = $this->getJson('/v1/rooms/tavern-1/messages?locale=zh-Hant-HK');
+        $twRes
+            ->assertOk()
+            ->assertJsonPath('meta.cache_hit', false)
+            ->assertJsonPath('data.0.content', '歡迎來到港邊酒館。')
+            ->assertJsonPath('data.0.canonical_content', 'Welcome to the harbor tavern.')
+            ->assertJsonPath('data.0.is_translated', true)
+            ->assertJsonPath('data.0.translation_pending', false)
+            ->assertJsonPath('data.1.content', '晚安，老闆娘！')
+            ->assertJsonPath('data.1.original_content', 'こんばんは、女将さん！')
+            ->assertJsonPath('data.1.is_translated', true);
+
+        // Viewer in en gets Canonical English without pending flags
+        $enRes = $this->getJson('/v1/rooms/tavern-1/messages?locale=en');
+        $enRes
+            ->assertOk()
+            ->assertJsonPath('data.0.content', 'Welcome to the harbor tavern.')
+            ->assertJsonPath('data.0.is_translated', false)
+            ->assertJsonPath('data.1.content', 'Good evening, innkeeper!')
+            ->assertJsonPath('data.1.is_translated', true);
+    }
+
+    public function test_supported_locales_normalizes_all_eleven_canonical_tags(): void
+    {
+        $this->assertCount(11, SupportedLocales::ALL);
+        $this->assertSame('zh-TW', SupportedLocales::normalize('zh-Hant-TW'));
+        $this->assertSame('zh-TW', SupportedLocales::normalize('zh_HK'));
+        $this->assertSame('zh-CN', SupportedLocales::normalize('zh'));
+        $this->assertSame('pt-BR', SupportedLocales::normalize('pt-PT'));
+        $this->assertSame('id', SupportedLocales::normalize('in-ID'));
+        $this->assertSame('en', SupportedLocales::normalize('ar-SA'));
     }
 }
