@@ -90,9 +90,22 @@ final class ChatMessage extends Model
             $displayContent = $rawOriginal;
             $resolvedLocale = $viewer;
         } elseif ($viewer === SupportedLocales::DEFAULT_LOCALE) {
-            $displayContent = $canonicalContent;
-            $resolvedLocale = SupportedLocales::DEFAULT_LOCALE;
-            $isTranslated = $sourceLocale !== SupportedLocales::DEFAULT_LOCALE;
+            if ($sourceLocale === SupportedLocales::DEFAULT_LOCALE && $rawOriginal === null && self::containsNonEnglishScript($canonicalContent)) {
+                $rawOriginal = $canonicalContent;
+                if ($translatedContent !== null && $translatedContent !== '') {
+                    $displayContent = $translatedContent;
+                    $resolvedLocale = SupportedLocales::DEFAULT_LOCALE;
+                    $isTranslated = true;
+                } else {
+                    $displayContent = $canonicalContent;
+                    $resolvedLocale = SupportedLocales::DEFAULT_LOCALE;
+                    $translationPending = true;
+                }
+            } else {
+                $displayContent = $canonicalContent;
+                $resolvedLocale = SupportedLocales::DEFAULT_LOCALE;
+                $isTranslated = $sourceLocale !== SupportedLocales::DEFAULT_LOCALE;
+            }
         } elseif ($translatedContent !== null && $translatedContent !== '') {
             $displayContent = $translatedContent;
             $resolvedLocale = $viewer;
@@ -123,5 +136,10 @@ final class ChatMessage extends Model
             'scene_snapshot' => is_array($this->scene_snapshot) ? $this->scene_snapshot : null,
             'created_at' => $this->created_at->toIso8601String(),
         ];
+    }
+
+    public static function containsNonEnglishScript(string $text): bool
+    {
+        return preg_match('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Cyrillic}]/u', $text) === 1;
     }
 }

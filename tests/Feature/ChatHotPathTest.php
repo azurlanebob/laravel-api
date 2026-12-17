@@ -178,6 +178,43 @@ final class ChatHotPathTest extends TestCase
             ->assertJsonPath('data.1.is_translated', true);
     }
 
+    public function test_legacy_non_english_messages_mark_pending_for_en_and_skip_cache_until_translated(): void
+    {
+        $baseTime = Carbon::parse('2026-12-17T03:00:00Z');
+        ChatMessage::query()->create([
+            'id' => '01JFLEGACY000000000000001',
+            'room_id' => 'tavern-legacy',
+            'sender_type' => 'npc',
+            'sender_id' => 'npc-innkeeper',
+            'sender_name' => '老闆娘・艾琳',
+            'source_locale' => 'en',
+            'content' => '歡迎來到港邊酒館！',
+            'original_content' => null,
+            'created_at' => $baseTime,
+        ]);
+
+        // Before translation exists: translation_pending=true, and NOT cached so next poll sees backfill
+        $this->getJson('/v1/rooms/tavern-legacy/messages?locale=en')
+            ->assertOk()
+            ->assertJsonPath('meta.cache_hit', false)
+            ->assertJsonPath('data.0.translation_pending', true)
+            ->assertJsonPath('data.0.original_content', '歡迎來到港邊酒館！');
+
+        ChatMessageTranslation::query()->create([
+            'message_id' => '01JFLEGACY000000000000001',
+            'locale' => 'en',
+            'translated_content' => 'Welcome to the harbor tavern!',
+            'created_at' => $baseTime,
+        ]);
+
+        $this->getJson('/v1/rooms/tavern-legacy/messages?locale=en')
+            ->assertOk()
+            ->assertJsonPath('meta.cache_hit', false)
+            ->assertJsonPath('data.0.content', 'Welcome to the harbor tavern!')
+            ->assertJsonPath('data.0.is_translated', true)
+            ->assertJsonPath('data.0.translation_pending', false);
+    }
+
     public function test_supported_locales_normalizes_all_eleven_canonical_tags(): void
     {
         $this->assertCount(11, SupportedLocales::ALL);

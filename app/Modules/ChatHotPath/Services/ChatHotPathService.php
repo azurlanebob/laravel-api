@@ -61,7 +61,15 @@ final class ChatHotPathService
                 fn (): array => $this->repository->fetchCursorPage($roomId, $beforeId, $limit, $viewerLocale),
             );
 
-            if ($isHotLatestQuery) {
+            $hasPending = false;
+            foreach ($rows as $row) {
+                if (! empty($row['translation_pending'])) {
+                    $hasPending = true;
+                    break;
+                }
+            }
+
+            if ($isHotLatestQuery && ! $hasPending) {
                 $this->tracer->traceChild(
                     'redis.hot_cache.put',
                     ['db.system' => 'redis', 'chat.room_id' => $roomId, 'chat.locale' => $viewerLocale],
