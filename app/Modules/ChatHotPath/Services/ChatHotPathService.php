@@ -29,7 +29,7 @@ final class ChatHotPathService
      *     meta: array{next_cursor: ?string, has_more: bool, cache_hit: bool, engine: string}
      * }
      */
-    public function listMessages(string $roomId, ?string $beforeId, int $limit, string $locale = 'en'): array
+    public function listMessages(string $roomId, ?string $beforeId, int $limit, string $locale = 'en', ?int $viewerStarTimestamp = null): array
     {
         $viewerLocale = SupportedLocales::normalize($locale);
         $isHotLatestQuery = $beforeId === null || $beforeId === '';
@@ -40,7 +40,7 @@ final class ChatHotPathService
             $rows = $this->tracer->traceChild(
                 'redis.hot_cache.get',
                 ['db.system' => 'redis', 'chat.room_id' => $roomId, 'chat.locale' => $viewerLocale],
-                fn (): ?array => $this->cache->getLatest($roomId, $limit, $viewerLocale),
+                fn (): ?array => $this->cache->getLatest($roomId, $limit, $viewerLocale, $viewerStarTimestamp),
             );
             if ($rows !== null) {
                 $cacheHit = true;
@@ -58,7 +58,7 @@ final class ChatHotPathService
                     'chat.room_id' => $roomId,
                     'chat.locale' => $viewerLocale,
                 ],
-                fn (): array => $this->repository->fetchCursorPage($roomId, $beforeId, $limit, $viewerLocale),
+                fn (): array => $this->repository->fetchCursorPage($roomId, $beforeId, $limit, $viewerLocale, $viewerStarTimestamp),
             );
 
             $hasPending = false;
@@ -73,8 +73,8 @@ final class ChatHotPathService
                 $this->tracer->traceChild(
                     'redis.hot_cache.put',
                     ['db.system' => 'redis', 'chat.room_id' => $roomId, 'chat.locale' => $viewerLocale],
-                    function () use ($roomId, $limit, $rows, $viewerLocale): void {
-                        $this->cache->putLatest($roomId, $limit, $rows, 60, $viewerLocale);
+                    function () use ($roomId, $limit, $rows, $viewerLocale, $viewerStarTimestamp): void {
+                        $this->cache->putLatest($roomId, $limit, $rows, 60, $viewerLocale, $viewerStarTimestamp);
                     },
                 );
             }

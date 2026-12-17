@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Modules\ChatHotPath\Models\ChatMessage;
 use App\Modules\ChatHotPath\Models\ChatMessageTranslation;
+use App\Modules\ChatHotPath\Models\NpcAvatar;
 use App\Modules\ChatHotPath\Support\SupportedLocales;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -224,5 +225,83 @@ final class ChatHotPathTest extends TestCase
         $this->assertSame('pt-BR', SupportedLocales::normalize('pt-PT'));
         $this->assertSame('id', SupportedLocales::normalize('in-ID'));
         $this->assertSame('en', SupportedLocales::normalize('ar-SA'));
+    }
+
+    public function test_npc_avatar_timeline_enforces_star_timestamp_causality_on_messages_and_endpoint(): void
+    {
+        $baseTime = Carbon::parse('2026-12-17T05:00:00Z');
+        $t1 = 570241110; // Star Year 1100-01-01 18:30
+        $t2 = 570242550; // Next day (T2)
+
+        NpcAvatar::query()->create([
+            'id' => '01JFAVTIMELINE000000000001',
+            'npc_id' => 'npc-knight',
+            'effective_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 18, 'minute' => 30],
+            'effective_star_timestamp' => $t1,
+            'image_url' => 'https://cdn.azurlane.uk/npcs/npc-knight/t1_sword.png',
+            'appearance_delta' => 'Holding rune longsword',
+            'trigger_reason' => 'equipment_changed',
+            'created_at' => $baseTime,
+        ]);
+
+        NpcAvatar::query()->create([
+            'id' => '01JFAVTIMELINE000000000002',
+            'npc_id' => 'npc-knight',
+            'effective_star_time' => ['year' => 1100, 'month' => 1, 'day' => 2, 'hour' => 18, 'minute' => 30],
+            'effective_star_timestamp' => $t2,
+            'image_url' => 'https://cdn.azurlane.uk/npcs/npc-knight/t2_shield.png',
+            'appearance_delta' => 'Carrying iron shield',
+            'trigger_reason' => 'equipment_changed',
+            'created_at' => $baseTime->copy()->addMinutes(5),
+        ]);
+
+        ChatMessage::query()->create([
+            'id' => '01JFCAV0000000000000000001',
+            'room_id' => 'tavern-timeline',
+            'sender_type' => 'npc',
+            'sender_id' => 'npc-knight',
+            'sender_name' => '流浪劍士・雷恩',
+            'source_locale' => 'en',
+            'content' => 'My sword is ready.',
+            'star_timestamp' => $t1,
+            'created_at' => $baseTime,
+        ]);
+
+        ChatMessage::query()->create([
+            'id' => '01JFCAV0000000000000000002',
+            'room_id' => 'tavern-timeline',
+            'sender_type' => 'npc',
+            'sender_id' => 'npc-knight',
+            'sender_name' => '流浪劍士・雷恩',
+            'source_locale' => 'en',
+            'content' => 'I switched to an iron shield today.',
+            'star_timestamp' => $t2,
+            'created_at' => $baseTime->copy()->addMinutes(5),
+        ]);
+
+        // Uncapped query resolves each historical message bubble at its own msg.star_timestamp
+        $this->getJson('/v1/rooms/tavern-timeline/messages?locale=en')
+            ->assertOk()
+            ->assertJsonPath('data.0.star_timestamp', $t2)
+            ->assertJsonPath('data.0.sender_avatar_url', 'https://cdn.azurlane.uk/npcs/npc-knight/t2_shield.png')
+            ->assertJsonPath('data.1.star_timestamp', $t1)
+            ->assertJsonPath('data.1.sender_avatar_url', 'https://cdn.azurlane.uk/npcs/npc-knight/t1_sword.png');
+
+        // Viewer still at T1 never sees T2 future shield portrait
+        $this->getJson("/v1/rooms/tavern-timeline/messages?locale=en&viewer_star_timestamp={$t1}")
+            ->assertOk()
+            ->assertJsonPath('data.0.sender_avatar_url', 'https://cdn.azurlane.uk/npcs/npc-knight/t1_sword.png')
+            ->assertJsonPath('data.1.sender_avatar_url', 'https://cdn.azurlane.uk/npcs/npc-knight/t1_sword.png');
+
+        // NPC avatars endpoint strictly filters effective_star_timestamp <= as_of_star_timestamp
+        $this->getJson("/v1/npcs/npc-knight/avatars?as_of_star_timestamp={$t1}")
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('meta.active_avatar_url', 'https://cdn.azurlane.uk/npcs/npc-knight/t1_sword.png');
+
+        $this->getJson("/v1/npcs/npc-knight/avatars?as_of_star_timestamp={$t2}")
+            ->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('meta.active_avatar_url', 'https://cdn.azurlane.uk/npcs/npc-knight/t2_shield.png');
     }
 }

@@ -15,10 +15,10 @@ final class RedisMessageCache implements MessageCacheInterface
         private readonly CacheRepository $cache,
     ) {}
 
-    public function getLatest(string $roomId, int $limit, string $locale = 'en'): ?array
+    public function getLatest(string $roomId, int $limit, string $locale = 'en', ?int $viewerStarTimestamp = null): ?array
     {
         try {
-            $cached = $this->cache->get($this->cacheKey($roomId, $limit, $locale));
+            $cached = $this->cache->get($this->cacheKey($roomId, $limit, $locale, $viewerStarTimestamp));
 
             return is_array($cached) ? $cached : null;
         } catch (Throwable $e) {
@@ -33,10 +33,10 @@ final class RedisMessageCache implements MessageCacheInterface
         }
     }
 
-    public function putLatest(string $roomId, int $limit, array $messages, int $ttlSeconds = 60, string $locale = 'en'): void
+    public function putLatest(string $roomId, int $limit, array $messages, int $ttlSeconds = 60, string $locale = 'en', ?int $viewerStarTimestamp = null): void
     {
         try {
-            $this->cache->put($this->cacheKey($roomId, $limit, $locale), $messages, $ttlSeconds);
+            $this->cache->put($this->cacheKey($roomId, $limit, $locale, $viewerStarTimestamp), $messages, $ttlSeconds);
         } catch (Throwable $e) {
             Log::warning('chat_hotpath.cache_write_failed', [
                 'room_id' => $roomId,
@@ -46,8 +46,13 @@ final class RedisMessageCache implements MessageCacheInterface
         }
     }
 
-    private function cacheKey(string $roomId, int $limit, string $locale = 'en'): string
+    private function cacheKey(string $roomId, int $limit, string $locale = 'en', ?int $viewerStarTimestamp = null): string
     {
-        return "chat:room:{$roomId}:latest:{$limit}:{$locale}";
+        $base = "chat:room:{$roomId}:latest:{$limit}:{$locale}";
+        if ($viewerStarTimestamp !== null && $viewerStarTimestamp > 0) {
+            return "{$base}:t{$viewerStarTimestamp}";
+        }
+
+        return $base;
     }
 }

@@ -27,8 +27,23 @@ final class SceneNpcSchemaTest extends TestCase
             'mobility',
             'home_location',
             'appearance_summary',
+            'appearance_seed_prompt',
+            'visual_seed',
             'is_dynamic',
             'spawned_room_id',
+        ]));
+
+        $this->assertTrue(Schema::hasColumns('npc_avatars', [
+            'id',
+            'npc_id',
+            'effective_star_time',
+            'effective_star_timestamp',
+            'image_url',
+            'visual_prompt',
+            'appearance_delta',
+            'trigger_reason',
+            'source_message_id',
+            'created_at',
         ]));
 
         $this->assertTrue(Schema::hasColumns('room_npcs', [
@@ -57,5 +72,15 @@ final class SceneNpcSchemaTest extends TestCase
         $this->assertSame('港邊酒館', $roomNpcs[0]->location);
         $this->assertSame(1, (int) $roomNpcs[0]->is_active);
         $this->assertSame(1, (int) $roomNpcs[0]->is_engaged);
+
+        $this->assertSame('https://cdn.azurlane.uk/npcs/npc-innkeeper/0_initial.jpg', $innkeeper->avatar_url);
+        $this->assertNotEmpty($innkeeper->appearance_seed_prompt);
+        $this->assertNotNull($innkeeper->visual_seed);
+
+        $avatars = DB::table('npc_avatars')->orderBy('id')->get();
+        $this->assertCount(2, $avatars);
+        $this->assertSame('npc-innkeeper', $avatars[0]->npc_id);
+        $this->assertSame(0, (int) $avatars[0]->effective_star_timestamp);
+        $this->assertSame('initial_spawn', $avatars[0]->trigger_reason);
     }
 }
