@@ -146,10 +146,14 @@ final class PlayerCharacterService
                     $shouldActivate = true;
                 }
 
-                $startTime = StarCalendar::normalize(
+                $topPeriod = isset($input['time_period']) && is_string($input['time_period'])
+                    ? $input['time_period']
+                    : null;
+                $startTime = StarCalendar::resolveCreationStartTime(
                     isset($input['starting_star_time']) && is_array($input['starting_star_time'])
                         ? $input['starting_star_time']
                         : StarCalendar::defaultStartTime(),
+                    $topPeriod,
                 );
                 $startTs = StarCalendar::toTimestamp($startTime);
                 $age = max(1, (int) ($input['age'] ?? 20));
