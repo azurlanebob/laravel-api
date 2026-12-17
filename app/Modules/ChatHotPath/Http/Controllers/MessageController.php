@@ -21,10 +21,14 @@ final class MessageController
             'before_id' => ['nullable', 'string', 'max:32'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
             'locale' => ['nullable', 'string', 'max:32'],
+            'viewer_star_timestamp' => ['nullable', 'integer', 'min:0'],
         ]);
 
         $beforeId = isset($validated['before_id']) ? (string) $validated['before_id'] : null;
         $limit = isset($validated['limit']) ? (int) $validated['limit'] : 50;
+        $viewerStarTimestamp = isset($validated['viewer_star_timestamp'])
+            ? (int) $validated['viewer_star_timestamp']
+            : null;
         $rawLocale = isset($validated['locale']) && trim((string) $validated['locale']) !== ''
             ? (string) $validated['locale']
             : null;
@@ -33,7 +37,7 @@ final class MessageController
             : SupportedLocales::fromAcceptLanguage($request->header('Accept-Language'));
 
         return response()->json(
-            $this->service->listMessages($roomId, $beforeId, $limit, $locale),
+            $this->service->listMessages($roomId, $beforeId, $limit, $locale, $viewerStarTimestamp),
         );
     }
 }

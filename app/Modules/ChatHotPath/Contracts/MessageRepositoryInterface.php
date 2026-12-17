@@ -12,5 +12,5 @@ interface MessageRepositoryInterface
      *
      * @return list<array<string, mixed>>
      */
-    public function fetchCursorPage(string $roomId, ?string $beforeId, int $limit, string $locale = 'en'): array;
+    public function fetchCursorPage(string $roomId, ?string $beforeId, int $limit, string $locale = 'en', ?int $viewerStarTimestamp = null): array;
 }

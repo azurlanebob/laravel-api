@@ -68,11 +68,13 @@ final class ChatMessage extends Model
      *     is_translated: bool,
      *     translation_pending: bool,
      *     attachment_url: ?string,
+     *     sender_avatar_url: ?string,
+     *     star_timestamp: int,
      *     scene_snapshot: ?array<string, mixed>,
      *     created_at: string
      * }
      */
-    public function toContractArray(?string $viewerLocale = null, ?string $translatedContent = null): array
+    public function toContractArray(?string $viewerLocale = null, ?string $translatedContent = null, ?string $senderAvatarUrl = null): array
     {
         $viewer = SupportedLocales::normalize($viewerLocale);
         $sourceLocale = SupportedLocales::normalize($this->source_locale ?: SupportedLocales::DEFAULT_LOCALE);
@@ -119,6 +121,11 @@ final class ChatMessage extends Model
             $translationPending = true;
         }
 
+        $starTs = (int) ($this->star_timestamp ?? 0);
+        if ($starTs === 0 && is_array($this->scene_snapshot) && isset($this->scene_snapshot['star_timestamp'])) {
+            $starTs = (int) $this->scene_snapshot['star_timestamp'];
+        }
+
         return [
             'id' => (string) $this->id,
             'room_id' => (string) $this->room_id,
@@ -133,6 +140,8 @@ final class ChatMessage extends Model
             'is_translated' => $isTranslated,
             'translation_pending' => $translationPending,
             'attachment_url' => $this->attachment_url !== null ? (string) $this->attachment_url : null,
+            'sender_avatar_url' => ($senderAvatarUrl !== null && $senderAvatarUrl !== '') ? $senderAvatarUrl : null,
+            'star_timestamp' => $starTs,
             'scene_snapshot' => is_array($this->scene_snapshot) ? $this->scene_snapshot : null,
             'created_at' => $this->created_at->toIso8601String(),
         ];
