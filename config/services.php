@@ -47,4 +47,9 @@ return [
         'token' => env('INTERNAL_API_TOKEN', ''),
     ],
 
+    'go_chat' => [
+        'base_url' => rtrim((string) env('GO_CHAT_INTERNAL_URL', 'http://go-chat:8083'), '/'),
+        'timeout' => (int) env('GO_CHAT_TIMEOUT_SEC', 20),
+    ],
+
 ];

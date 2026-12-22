@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\PlayerIdentity\Services;
 
 use App\Modules\Economy\Services\EconomyService;
+use App\Modules\PlayerIdentity\Contracts\CreationParserClientInterface;
+use App\Modules\PlayerIdentity\Exceptions\CreationParserUnavailableException;
 use App\Modules\PlayerIdentity\Models\Calendar;
 use App\Modules\PlayerIdentity\Models\NpcCharacterKnowledge;
 use App\Modules\PlayerIdentity\Models\PlayerCharacter;
@@ -15,8 +17,10 @@ use App\Modules\World\Services\WorldPackService;
 use App\Support\Tracing\OtlpTracer;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 final class PlayerCharacterService
 {
@@ -63,6 +67,7 @@ final class PlayerCharacterService
         private readonly OtlpTracer $tracer,
         private readonly ?WorldPackService $worldPacks = null,
         private readonly ?EconomyService $economy = null,
+        private readonly ?CreationParserClientInterface $creationParser = null,
     ) {}
 
     /**
@@ -170,6 +175,9 @@ final class PlayerCharacterService
             'default_appearance_notes' => $defaultNotes,
             'default_currency_id' => trim((string) ($policy['default_currency_id'] ?? 'orion_standard')),
             'default_starting_balance' => max(0, (int) ($policy['default_starting_balance'] ?? 50)),
+            'allow_unlimited_starting_wealth' => (bool) ($policy['allow_unlimited_starting_wealth'] ?? true),
+            'max_starting_equipment_tier' => max(1, (int) ($policy['max_starting_equipment_tier'] ?? 1)),
+            'max_starting_traits' => max(1, (int) ($policy['max_starting_traits'] ?? 2)),
             'races' => $races,
             'genders' => $genders,
             'body_types' => $bodyTypes,
@@ -297,8 +305,281 @@ final class PlayerCharacterService
     }
 
     /**
-     * Create a new nameless character with mandatory Star Calendar start time, unlimited positive age,
-     * and whitelisted first-impression appearance only. Player-supplied names or skills are ignored.
+     * Preview an advanced natural-language character creation by calling go-chat AI translation,
+     * applying deterministic Layer 1 policy gating, and issuing a short-lived preview_token.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function previewAdvancedCreation(string $userSub, array $input, string $worldId = World::DEFAULT_WORLD_ID): array
+    {
+        if ($this->creationParser === null) {
+            throw new CreationParserUnavailableException;
+        }
+
+        $policy = $this->resolveCreationPolicy($worldId);
+        $cleanWorldId = $policy['world_id'];
+        $pack = $this->worldPacks?->getInternalWorldPack($cleanWorldId);
+        $description = trim((string) ($input['description'] ?? ''));
+        $locale = trim((string) ($input['locale'] ?? 'zh-TW')) ?: 'zh-TW';
+        $customRaceRequested = (bool) ($input['custom_race_requested'] ?? false);
+        $explicitOverrides = is_array($input['explicit_overrides'] ?? null) ? $input['explicit_overrides'] : [];
+
+        // Layer 1 fast forbidden concepts guardrail before invoking go-chat
+        if ($this->containsForbiddenConcept($description, $pack)) {
+            throw ValidationException::withMessages([
+                'description' => ['這段描述中包含不屬於當前世界觀的事物，請以符合世界背景的筆觸重新形容這位旅人。'],
+            ]);
+        }
+
+        $parsed = $this->creationParser->parseCreation([
+            'world_id' => $cleanWorldId,
+            'description' => $description,
+            'locale' => $locale,
+            'custom_race_requested' => $customRaceRequested,
+            'explicit_overrides' => [
+                'race' => (string) ($explicitOverrides['race'] ?? ''),
+                'gender' => (string) ($explicitOverrides['gender'] ?? ''),
+                'body_type' => (string) ($explicitOverrides['body_type'] ?? ''),
+                'appearance_template' => (string) ($explicitOverrides['appearance_template'] ?? ''),
+                'visible_equipment' => is_array($explicitOverrides['visible_equipment'] ?? null)
+                    ? array_values($explicitOverrides['visible_equipment'])
+                    : [],
+            ],
+        ]);
+
+        if (($parsed['status'] ?? '') === 'rejected') {
+            $msg = trim((string) ($parsed['message'] ?? '這段描述與當前世界觀不符，請調整後再試。'));
+            throw ValidationException::withMessages([
+                'description' => [$msg],
+            ]);
+        }
+
+        // Layer 1 deterministic gating
+        $characterName = mb_substr(trim((string) ($parsed['character_name'] ?? '')), 0, 64);
+        if ($characterName === $policy['default_actor_label'] || $this->containsForbiddenConcept($characterName, $pack)) {
+            $characterName = '';
+        }
+
+        $resolvedRace = (string) ($parsed['race'] ?? $policy['races'][0]);
+        $customRace = null;
+        if (! $customRaceRequested && ! empty($explicitOverrides['race'])) {
+            $overrideRace = trim((string) $explicitOverrides['race']);
+            if (in_array($overrideRace, $policy['races'], true)) {
+                $resolvedRace = $overrideRace;
+            }
+        } elseif (! in_array($resolvedRace, $policy['races'], true)) {
+            $candidateCustom = is_array($parsed['custom_race'] ?? null) ? $parsed['custom_race'] : null;
+            if ($candidateCustom !== null && $this->isValidCustomRace($candidateCustom, $pack)) {
+                $customRace = [
+                    'key' => (string) $candidateCustom['key'],
+                    'label' => trim((string) $candidateCustom['label']),
+                    'translations' => is_array($candidateCustom['translations'] ?? null) ? $candidateCustom['translations'] : [],
+                    'public_description' => trim((string) ($candidateCustom['public_description'] ?? $candidateCustom['label'])),
+                    'visual_traits' => trim((string) ($candidateCustom['visual_traits'] ?? $candidateCustom['public_description'] ?? '')),
+                    'visual_prompt_en' => trim((string) ($candidateCustom['visual_prompt_en'] ?? 'fantasy humanoid traveler')),
+                ];
+                $resolvedRace = $customRace['label'];
+            } else {
+                $resolvedRace = $policy['races'][0];
+            }
+        }
+
+        $gender = trim((string) ($parsed['gender'] ?? $policy['genders'][0]));
+        if (! empty($explicitOverrides['gender']) && in_array((string) $explicitOverrides['gender'], $policy['genders'], true)) {
+            $gender = (string) $explicitOverrides['gender'];
+        } elseif (! in_array($gender, $policy['genders'], true)) {
+            $gender = $policy['genders'][0];
+        }
+
+        $bodyType = trim((string) ($parsed['body_type'] ?? $policy['body_types'][0]));
+        if (! empty($explicitOverrides['body_type']) && in_array((string) $explicitOverrides['body_type'], $policy['body_types'], true)) {
+            $bodyType = (string) $explicitOverrides['body_type'];
+        } elseif (! in_array($bodyType, $policy['body_types'], true)) {
+            $bodyType = $policy['body_types'][0];
+        }
+
+        $appearanceNotes = trim((string) ($parsed['appearance_notes'] ?? '')) ?: $policy['default_appearance_notes'];
+        $appearanceNotesEN = trim((string) ($parsed['appearance_notes_en'] ?? '')) ?: 'ordinary medieval traveler appearance';
+        $appearanceTranslations = is_array($parsed['appearance_translations'] ?? null) ? $parsed['appearance_translations'] : [];
+        $appearanceTranslations['en'] = $appearanceNotesEN;
+        $appearanceTranslations[$locale] = $appearanceNotes;
+
+        $originLabel = mb_substr(trim((string) ($parsed['origin_label'] ?? $policy['default_origin_label'])), 0, 60)
+            ?: $policy['default_origin_label'];
+        $originNote = mb_substr(trim((string) ($parsed['origin_note'] ?? '')), 0, 120);
+
+        // Equipment tier gating (Tier 1 starter cap) & manual whitelist union
+        $maxTier = (int) ($policy['max_starting_equipment_tier'] ?? 1);
+        $equippedItems = [];
+        $carriedItems = [];
+        $downgradedNotices = [];
+
+        // Keep manually selected whitelist gear if user explicitly picked any
+        if (! empty($explicitOverrides['visible_equipment']) && is_array($explicitOverrides['visible_equipment'])) {
+            foreach (array_slice($explicitOverrides['visible_equipment'], 0, 5) as $eqLabel) {
+                $cleanEq = trim((string) $eqLabel);
+                if (in_array($cleanEq, $policy['visible_equipment'], true)) {
+                    $equippedItems[] = [
+                        'name' => $cleanEq,
+                        'name_en' => $cleanEq,
+                        'translations' => ['zh-TW' => $cleanEq],
+                        'category' => 'narrative',
+                        'was_downgraded' => false,
+                    ];
+                }
+            }
+        }
+
+        foreach (is_array($parsed['equipment'] ?? null) ? $parsed['equipment'] : [] as $rawEq) {
+            if (! is_array($rawEq)) {
+                continue;
+            }
+            $origName = trim((string) ($rawEq['name'] ?? ''));
+            $origEN = trim((string) ($rawEq['name_en'] ?? $origName));
+            if ($origName === '' || $this->containsForbiddenConcept($origName.' '.$origEN, $pack)) {
+                continue;
+            }
+            $reqTier = max(1, (int) ($rawEq['requested_tier'] ?? 1));
+            $wasDowngraded = $reqTier > $maxTier || ! empty($rawEq['was_downgraded']);
+            $finalName = $origName;
+            $finalEN = $origEN;
+            if ($wasDowngraded) {
+                $finalName = trim((string) ($rawEq['downgraded_name'] ?? '')) ?: "尋常的{$origName}";
+                $finalEN = trim((string) ($rawEq['downgraded_name_en'] ?? '')) ?: "Ordinary {$origEN}";
+                $downgradedNotices[] = "{$origName} ➔ {$finalName}";
+            }
+
+            $placement = ($rawEq['placement'] ?? 'equipped') === 'carried' ? 'carried' : 'equipped';
+            $entry = [
+                'name' => mb_substr($finalName, 0, 120),
+                'name_en' => mb_substr($finalEN, 0, 120),
+                'translations' => is_array($rawEq['translations'] ?? null) ? $rawEq['translations'] : [],
+                'category' => (string) ($rawEq['category'] ?? 'narrative'),
+                'was_downgraded' => $wasDowngraded,
+            ];
+
+            if ($placement === 'equipped' && count($equippedItems) < 5) {
+                $equippedItems[] = $entry;
+            } elseif (count($carriedItems) < 10) {
+                $carriedItems[] = $entry;
+            }
+        }
+
+        // Wealth split (no hard cap, gold_bar physical bullion for >= 1,000,000 copper)
+        $wealthRaw = is_array($parsed['wealth'] ?? null) ? $parsed['wealth'] : [];
+        $wealthMentioned = (bool) ($wealthRaw['mentioned'] ?? false);
+        $totalCopper = max(0, (int) ($wealthRaw['total_copper'] ?? 0));
+        $wealthNotes = [];
+        foreach (is_array($wealthRaw['notes'] ?? null) ? $wealthRaw['notes'] : [] as $wNote) {
+            if (is_array($wNote) && ! empty($wNote['name'])) {
+                $wealthNotes[] = [
+                    'name' => mb_substr(trim((string) $wNote['name']), 0, 120),
+                    'name_en' => mb_substr(trim((string) ($wNote['name_en'] ?? $wNote['name'])), 0, 120),
+                    'translations' => is_array($wNote['translations'] ?? null) ? $wNote['translations'] : [],
+                    'value_copper' => max(0, (int) ($wNote['value_copper'] ?? 0)),
+                ];
+            }
+        }
+
+        $hasWorldCurrencies = $this->economy !== null && $this->economy->listWorldCurrencies($cleanWorldId) !== [];
+        $goldBarValue = 1000000;
+        if (! $wealthMentioned && $totalCopper === 0 && $wealthNotes === []) {
+            $walletCopper = $hasWorldCurrencies ? (int) $policy['default_starting_balance'] : 0;
+            $goldBars = 0;
+        } else {
+            if (! $policy['allow_unlimited_starting_wealth']) {
+                $totalCopper = min($totalCopper, (int) $policy['default_starting_balance']);
+            }
+            $goldBars = intdiv($totalCopper, $goldBarValue);
+            $walletCopper = $hasWorldCurrencies ? ($totalCopper % $goldBarValue) : 0;
+        }
+
+        // Background traits (capped at max_starting_traits, hidden from NPCs)
+        $maxTraits = (int) ($policy['max_starting_traits'] ?? 2);
+        $traits = [];
+        foreach (is_array($parsed['traits'] ?? null) ? $parsed['traits'] : [] as $tr) {
+            if (! is_array($tr) || empty($tr['value'])) {
+                continue;
+            }
+            $val = mb_substr(trim((string) $tr['value']), 0, 80);
+            if ($val === '' || $this->containsForbiddenConcept($val, $pack)) {
+                continue;
+            }
+            $traits[] = [
+                'type' => ($tr['type'] ?? '') === 'skill' ? 'skill' : 'passive',
+                'value' => $val,
+                'note' => mb_substr(trim((string) ($tr['note'] ?? '創角初始背景特質')), 0, 120),
+            ];
+            if (count($traits) >= $maxTraits) {
+                break;
+            }
+        }
+
+        $previewToken = 'prev_'.strtolower((string) Str::ulid());
+        $previewRecord = [
+            'user_sub' => $userSub,
+            'world_id' => $cleanWorldId,
+            'locale' => $locale,
+            'character_name' => $characterName,
+            'race' => $resolvedRace,
+            'custom_race' => $customRace,
+            'gender' => $gender,
+            'body_type' => $bodyType,
+            'appearance_template' => 'custom',
+            'appearance_notes' => $appearanceNotes,
+            'appearance_notes_en' => $appearanceNotesEN,
+            'appearance_translations' => $appearanceTranslations,
+            'origin_label' => $originLabel,
+            'origin_note' => $originNote,
+            'equipped_items' => $equippedItems,
+            'carried_items' => $carriedItems,
+            'wallet_copper' => $walletCopper,
+            'gold_bars' => $goldBars,
+            'wealth_notes' => $wealthNotes,
+            'traits' => $traits,
+        ];
+
+        Cache::put($this->previewCacheKey($userSub, $previewToken), $previewRecord, 900);
+
+        return [
+            'preview_token' => $previewToken,
+            'expires_in_sec' => 900,
+            'world_id' => $cleanWorldId,
+            'character_name' => $characterName !== '' ? $characterName : null,
+            'display_traveler_name' => $characterName !== '' ? $characterName : $policy['default_actor_label'],
+            'race' => $resolvedRace,
+            'is_new_world_race' => $customRace !== null,
+            'custom_race' => $customRace !== null ? [
+                'key' => $customRace['key'],
+                'label' => $customRace['label'],
+                'translations' => $customRace['translations'],
+                'public_description' => $customRace['public_description'],
+            ] : null,
+            'gender' => $gender,
+            'body_type' => $bodyType,
+            'appearance_notes' => $appearanceNotes,
+            'appearance_notes_en' => $appearanceNotesEN,
+            'origin_label' => $originLabel,
+            'equipped_items' => array_map(static fn (array $i): array => [
+                'name' => $i['name'],
+                'was_downgraded' => (bool) $i['was_downgraded'],
+            ], $equippedItems),
+            'carried_items' => array_map(static fn (array $i): array => [
+                'name' => $i['name'],
+                'was_downgraded' => (bool) $i['was_downgraded'],
+            ], $carriedItems),
+            'wallet_copper' => $walletCopper,
+            'gold_bars' => $goldBars,
+            'wealth_notes' => array_map(static fn (array $n): string => $n['name'], $wealthNotes),
+            'traits' => $traits,
+            'downgraded_notices' => $downgradedNotices,
+        ];
+    }
+
+    /**
+     * Create a new character (either quick whitelist mode or Layer-1-verified advanced preview token).
+     * Self-chosen personal names and starting traits remain 100% hidden from all NPCs at creation.
      *
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
@@ -311,6 +592,13 @@ final class PlayerCharacterService
                 : $worldId
         );
         $cleanWorldId = $policy['world_id'];
+        $previewToken = isset($input['preview_token']) && is_string($input['preview_token'])
+            ? trim($input['preview_token'])
+            : '';
+
+        if ($previewToken !== '') {
+            return $this->createCharacterFromPreview($userSub, $input, $policy, $cleanWorldId, $previewToken);
+        }
 
         return $this->tracer->traceChild(
             'tidb.player_characters.create',
@@ -892,5 +1180,282 @@ final class PlayerCharacterService
         }
 
         return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  array<string, mixed>  $policy
+     * @return array<string, mixed>
+     */
+    private function createCharacterFromPreview(
+        string $userSub,
+        array $input,
+        array $policy,
+        string $cleanWorldId,
+        string $previewToken,
+    ): array {
+        $cacheKey = $this->previewCacheKey($userSub, $previewToken);
+        $preview = Cache::get($cacheKey);
+        if (! is_array($preview) || ($preview['world_id'] ?? '') !== $cleanWorldId) {
+            throw ValidationException::withMessages([
+                'preview_token' => ['這份旅人手札已隨風散佚，請重新整理筆墨預覽。'],
+            ]);
+        }
+
+        return $this->tracer->traceChild(
+            'tidb.player_characters.create_advanced',
+            ['db.system' => 'mysql', 'db.operation' => 'INSERT', 'db.sql.table' => 'player_characters', 'world_id' => $cleanWorldId],
+            function () use ($userSub, $input, $policy, $cleanWorldId, $preview, $cacheKey): array {
+                $shouldActivate = array_key_exists('activate', $input) ? (bool) $input['activate'] : true;
+                $hasAny = PlayerCharacter::query()
+                    ->where('user_sub', $userSub)
+                    ->where('world_id', $cleanWorldId)
+                    ->exists();
+                if (! $hasAny) {
+                    $shouldActivate = true;
+                }
+
+                $topPeriod = isset($input['time_period']) && is_string($input['time_period'])
+                    ? $input['time_period']
+                    : null;
+                $startTime = StarCalendar::resolveCreationStartTime(
+                    isset($input['starting_star_time']) && is_array($input['starting_star_time'])
+                        ? $input['starting_star_time']
+                        : $policy['default_start_time'],
+                    $topPeriod,
+                );
+                $startTs = StarCalendar::toTimestamp($startTime);
+                $age = max(1, (int) ($input['age'] ?? $policy['default_age']));
+                $birth = StarCalendar::deriveBirth($startTime, $age);
+                $nowIso = Carbon::now('UTC')->toIso8601String();
+
+                $characterName = trim((string) ($preview['character_name'] ?? ''));
+                $storedName = $characterName !== '' ? $characterName : $policy['default_actor_label'];
+
+                $equippedItems = is_array($preview['equipped_items'] ?? null) ? $preview['equipped_items'] : [];
+                $carriedItems = is_array($preview['carried_items'] ?? null) ? $preview['carried_items'] : [];
+
+                $visibleEquipment = [];
+                foreach ($equippedItems as $eq) {
+                    $label = trim((string) ($eq['name'] ?? ''));
+                    if ($label !== '') {
+                        $visibleEquipment[] = [
+                            'value' => $label,
+                            'status' => PlayerCharacter::STATUS_CONFIRMED,
+                            'recorded_at' => $nowIso,
+                            'recorded_star_time' => $startTime,
+                            'note' => '創角初始行裝',
+                        ];
+                    }
+                }
+
+                $originLabel = trim((string) ($preview['origin_label'] ?? $policy['default_origin_label'])) ?: $policy['default_origin_label'];
+                $originNote = trim((string) ($preview['origin_note'] ?? '')) ?: '初入世界的起始身分';
+
+                $identityCard = [
+                    'names' => $characterName !== '' ? [[
+                        'value' => $characterName,
+                        'status' => PlayerCharacter::STATUS_CONFIRMED,
+                        'recorded_at' => $nowIso,
+                        'recorded_star_time' => $startTime,
+                        'note' => '創角自取本名（對 NPC 隱藏）',
+                    ]] : [],
+                    'origins' => [[
+                        'value' => $originLabel,
+                        'status' => PlayerCharacter::STATUS_CONFIRMED,
+                        'recorded_at' => $nowIso,
+                        'recorded_star_time' => $startTime,
+                        'note' => $originNote,
+                    ]],
+                    'titles' => [],
+                    'skills' => [],
+                    'passives' => [],
+                    'items' => array_values(array_filter(array_map(static fn (array $i): ?array => ! empty($i['name']) ? [
+                        'value' => (string) $i['name'],
+                        'status' => PlayerCharacter::STATUS_CONFIRMED,
+                        'recorded_at' => $nowIso,
+                        'recorded_star_time' => $startTime,
+                        'note' => '隨身收納行囊',
+                    ] : null, $carriedItems))),
+                    'backstory' => '',
+                ];
+
+                $history = [[
+                    'id' => strtoupper((string) Str::ulid()),
+                    'field' => 'origin',
+                    'value' => $originLabel,
+                    'star_time' => $startTime,
+                    'star_timestamp' => $startTs,
+                    'suspected' => false,
+                    'source' => 'character_creation',
+                ]];
+
+                if ($characterName !== '') {
+                    $history[] = [
+                        'id' => strtoupper((string) Str::ulid()),
+                        'field' => 'name',
+                        'value' => $characterName,
+                        'star_time' => $startTime,
+                        'star_timestamp' => $startTs,
+                        'suspected' => false,
+                        'source' => 'character_creation',
+                    ];
+                }
+
+                foreach (is_array($preview['traits'] ?? null) ? $preview['traits'] : [] as $tr) {
+                    if (! is_array($tr) || empty($tr['value'])) {
+                        continue;
+                    }
+                    $section = ($tr['type'] ?? '') === 'skill' ? 'skills' : 'passives';
+                    $identityCard[$section][] = [
+                        'value' => (string) $tr['value'],
+                        'status' => PlayerCharacter::STATUS_CONFIRMED,
+                        'recorded_at' => $nowIso,
+                        'recorded_star_time' => $startTime,
+                        'note' => (string) ($tr['note'] ?? '創角初始背景特質'),
+                    ];
+                    $history[] = [
+                        'id' => strtoupper((string) Str::ulid()),
+                        'field' => $section,
+                        'value' => (string) $tr['value'],
+                        'star_time' => $startTime,
+                        'star_timestamp' => $startTs,
+                        'suspected' => false,
+                        'source' => 'character_creation',
+                    ];
+                }
+
+                $character = DB::transaction(function () use (
+                    $userSub,
+                    $cleanWorldId,
+                    $shouldActivate,
+                    $storedName,
+                    $preview,
+                    $visibleEquipment,
+                    $identityCard,
+                    $startTime,
+                    $startTs,
+                    $birth,
+                    $age,
+                    $history,
+                    $policy,
+                    $equippedItems,
+                    $carriedItems,
+                ): PlayerCharacter {
+                    $finalRace = (string) ($preview['race'] ?? $policy['races'][0]);
+                    if (is_array($preview['custom_race'] ?? null) && $this->worldPacks !== null) {
+                        $finalRace = $this->worldPacks->addRaceIdempotently($cleanWorldId, $preview['custom_race']);
+                    }
+
+                    if ($shouldActivate) {
+                        PlayerCharacter::query()
+                            ->where('user_sub', $userSub)
+                            ->where('world_id', $cleanWorldId)
+                            ->update(['is_active' => false]);
+                    }
+
+                    $visibility = [
+                        'race' => $finalRace,
+                        'gender' => (string) ($preview['gender'] ?? $policy['genders'][0]),
+                        'body_type' => (string) ($preview['body_type'] ?? $policy['body_types'][0]),
+                        'appearance_template' => 'custom',
+                        'appearance_notes' => (string) ($preview['appearance_notes'] ?? $policy['default_appearance_notes']),
+                        'appearance_notes_en' => (string) ($preview['appearance_notes_en'] ?? ''),
+                        'appearance_translations' => is_array($preview['appearance_translations'] ?? null) ? $preview['appearance_translations'] : [],
+                        'visible_equipment' => $visibleEquipment,
+                    ];
+
+                    $created = PlayerCharacter::query()->create([
+                        'id' => strtoupper((string) Str::ulid()),
+                        'user_sub' => $userSub,
+                        'world_id' => $cleanWorldId,
+                        'name' => $storedName,
+                        'is_active' => $shouldActivate,
+                        'appearance_template' => 'custom',
+                        'visibility_profile' => $visibility,
+                        'identity_card' => $identityCard,
+                        'starting_star_time' => $startTime,
+                        'current_star_time' => $startTime,
+                        'current_star_timestamp' => $startTs,
+                        'birth_star_year' => $birth['birth_star_year'],
+                        'birth_star_timestamp' => $birth['birth_star_timestamp'],
+                        'age' => $age,
+                        'suspected_fields' => [],
+                        'card_history' => $history,
+                    ]);
+
+                    $this->economy?->provisionAdvancedStarterAssets(
+                        $created,
+                        $policy,
+                        max(0, (int) ($preview['wallet_copper'] ?? 0)),
+                        max(0, (int) ($preview['gold_bars'] ?? 0)),
+                        is_array($preview['wealth_notes'] ?? null) ? $preview['wealth_notes'] : [],
+                        $equippedItems,
+                        $carriedItems,
+                        $startTs,
+                        (string) ($preview['locale'] ?? 'zh-TW'),
+                    );
+
+                    return $created;
+                });
+
+                Cache::forget($cacheKey);
+
+                return $this->enrichCharactersWithAssets([$character->toContractArray()], $cleanWorldId)[0];
+            },
+        );
+    }
+
+    private function previewCacheKey(string $userSub, string $token): string
+    {
+        return "char_preview:{$userSub}:{$token}";
+    }
+
+    /**
+     * @param  ?array<string, mixed>  $pack
+     */
+    private function containsForbiddenConcept(string $text, ?array $pack): bool
+    {
+        if (trim($text) === '' || ! is_array($pack)) {
+            return false;
+        }
+        $forbidden = is_array($pack['genre_rules']['forbidden_concepts'] ?? null)
+            ? $pack['genre_rules']['forbidden_concepts']
+            : [];
+        $lower = mb_strtolower($text);
+        foreach ($forbidden as $kw) {
+            if (! is_string($kw)) {
+                continue;
+            }
+            $needle = mb_strtolower(trim($kw));
+            if ($needle !== '' && str_contains($lower, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $candidate
+     * @param  ?array<string, mixed>  $pack
+     */
+    private function isValidCustomRace(array $candidate, ?array $pack): bool
+    {
+        $key = mb_strtolower(trim((string) ($candidate['key'] ?? '')));
+        $label = trim((string) ($candidate['label'] ?? ''));
+        if ($key === '' || $label === '' || mb_strlen($label) > 24) {
+            return false;
+        }
+        if ($this->containsForbiddenConcept($label.' '.(string) ($candidate['public_description'] ?? ''), $pack)) {
+            return false;
+        }
+        foreach (['王子', '公主', '國王', '皇后', '失憶', '勇者', '魔王', 'prince', 'princess', 'amnesiac'] as $bad) {
+            if (str_contains(mb_strtolower($label.' '.$key), $bad)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
