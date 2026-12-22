@@ -133,6 +133,7 @@ final class ChatMessage extends Model
             'sender_type' => (string) ($this->sender_type ?: 'user'),
             'sender_id' => (string) $this->sender_id,
             'sender_name' => $this->sender_name !== null ? (string) $this->sender_name : null,
+            'character_id' => ($this->character_id !== null && $this->character_id !== '') ? (string) $this->character_id : null,
             'content' => $displayContent,
             'source_locale' => $sourceLocale,
             'original_content' => $rawOriginal,

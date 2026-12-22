@@ -11,12 +11,12 @@ interface MessageCacheInterface
      *
      * @return ?list<array<string, mixed>>
      */
-    public function getLatest(string $roomId, int $limit, string $locale = 'en', ?int $viewerStarTimestamp = null): ?array;
+    public function getLatest(string $roomId, int $limit, string $locale = 'en', ?int $viewerStarTimestamp = null, ?string $characterId = null): ?array;
 
     /**
      * Cache hot messages for a room and locale.
      *
      * @param  list<array<string, mixed>>  $messages
      */
-    public function putLatest(string $roomId, int $limit, array $messages, int $ttlSeconds = 60, string $locale = 'en', ?int $viewerStarTimestamp = null): void;
+    public function putLatest(string $roomId, int $limit, array $messages, int $ttlSeconds = 60, string $locale = 'en', ?int $viewerStarTimestamp = null, ?string $characterId = null): void;
 }

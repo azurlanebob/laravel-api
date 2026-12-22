@@ -12,12 +12,23 @@ use App\Modules\ChatHotPath\Support\SupportedLocales;
 
 final class TiDbMessageRepository implements MessageRepositoryInterface
 {
-    public function fetchCursorPage(string $roomId, ?string $beforeId, int $limit, string $locale = 'en', ?int $viewerStarTimestamp = null): array
+    public function fetchCursorPage(string $roomId, ?string $beforeId, int $limit, string $locale = 'en', ?int $viewerStarTimestamp = null, ?string $characterId = null): array
     {
         $viewerLocale = SupportedLocales::normalize($locale);
         $query = ChatMessage::query()
             ->where('room_id', $roomId)
             ->orderByDesc('id');
+
+        if ($characterId !== null && $characterId !== '') {
+            $query->where('character_id', $characterId);
+            if ($viewerStarTimestamp !== null && $viewerStarTimestamp > 0) {
+                $query->where(static function ($sub) use ($viewerStarTimestamp): void {
+                    $sub->whereNull('star_timestamp')
+                        ->orWhere('star_timestamp', 0)
+                        ->orWhere('star_timestamp', '<=', $viewerStarTimestamp);
+                });
+            }
+        }
 
         if ($beforeId !== null && $beforeId !== '') {
             $query->where('id', '<', $beforeId);

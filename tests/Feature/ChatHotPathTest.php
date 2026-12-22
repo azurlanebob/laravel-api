@@ -304,4 +304,66 @@ final class ChatHotPathTest extends TestCase
             ->assertJsonCount(3, 'data')
             ->assertJsonPath('meta.active_avatar_url', 'https://cdn.azurlane.uk/npcs/npc-knight/t2_shield.png');
     }
+
+    public function test_list_messages_isolates_character_id_with_cache_and_causality_and_default_limit_50(): void
+    {
+        $baseTime = Carbon::parse('2026-12-22T03:00:00Z');
+        $t1 = 570240480;
+        $t2 = 570249999;
+
+        for ($i = 1; $i <= 55; $i++) {
+            $suffix = str_pad((string) $i, 3, '0', STR_PAD_LEFT);
+            ChatMessage::query()->create([
+                'id' => "01JFCHARA0000000000000{$suffix}",
+                'room_id' => 'tavern-1',
+                'sender_type' => 'user',
+                'sender_id' => 'player-1',
+                'sender_name' => '無名旅人',
+                'character_id' => 'char-A',
+                'source_locale' => 'en',
+                'content' => "Char A message {$i}",
+                'star_timestamp' => $t1,
+                'created_at' => $baseTime->copy()->addSeconds($i),
+            ]);
+        }
+
+        ChatMessage::query()->create([
+            'id' => '01JFCHARB0000000000000999',
+            'room_id' => 'tavern-1',
+            'sender_type' => 'user',
+            'sender_id' => 'player-1',
+            'sender_name' => '無名旅人',
+            'character_id' => 'char-B',
+            'source_locale' => 'en',
+            'content' => 'Char B future message',
+            'star_timestamp' => $t2,
+            'created_at' => $baseTime->copy()->addMinutes(5),
+        ]);
+
+        // Default limit is 50 and isolates char-A
+        $resA = $this->getJson('/v1/rooms/tavern-1/messages?character_id=char-A&locale=en');
+        $resA
+            ->assertOk()
+            ->assertJsonCount(50, 'data')
+            ->assertJsonPath('meta.has_more', true)
+            ->assertJsonPath('meta.cache_hit', false)
+            ->assertJsonPath('data.0.character_id', 'char-A');
+
+        // Second call hits char-A cache
+        $this->getJson('/v1/rooms/tavern-1/messages?character_id=char-A&locale=en')
+            ->assertOk()
+            ->assertJsonPath('meta.cache_hit', true);
+
+        // char-B uses isolated cache key & data
+        $this->getJson('/v1/rooms/tavern-1/messages?character_id=char-B&locale=en')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.cache_hit', false)
+            ->assertJsonPath('data.0.character_id', 'char-B');
+
+        // Causality filter: char-B at t2 is hidden when viewer_star_timestamp = t1
+        $this->getJson("/v1/rooms/tavern-1/messages?character_id=char-B&locale=en&viewer_star_timestamp={$t1}")
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+    }
 }
