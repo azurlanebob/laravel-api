@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\PlayerIdentity\Services;
 
+use App\Modules\Economy\Services\EconomyService;
 use App\Modules\PlayerIdentity\Models\Calendar;
 use App\Modules\PlayerIdentity\Models\NpcCharacterKnowledge;
 use App\Modules\PlayerIdentity\Models\PlayerCharacter;
@@ -61,6 +62,7 @@ final class PlayerCharacterService
     public function __construct(
         private readonly OtlpTracer $tracer,
         private readonly ?WorldPackService $worldPacks = null,
+        private readonly ?EconomyService $economy = null,
     ) {}
 
     /**
@@ -166,6 +168,8 @@ final class PlayerCharacterService
             'default_start_time' => $defaultStartTime,
             'default_appearance_template' => $defaultTpl,
             'default_appearance_notes' => $defaultNotes,
+            'default_currency_id' => trim((string) ($policy['default_currency_id'] ?? 'orion_standard')),
+            'default_starting_balance' => max(0, (int) ($policy['default_starting_balance'] ?? 50)),
             'races' => $races,
             'genders' => $genders,
             'body_types' => $bodyTypes,
@@ -260,10 +264,11 @@ final class PlayerCharacterService
 
                 if ($characters->isEmpty()) {
                     $starter = $this->createMinimalistStarter($userSub, $cleanWorldId);
+                    $contracts = $this->enrichCharactersWithAssets([$starter->toContractArray()], $cleanWorldId);
 
                     return [
                         'world_id' => $cleanWorldId,
-                        'data' => [$starter->toContractArray()],
+                        'data' => $contracts,
                         'active_character_id' => (string) $starter->id,
                     ];
                 }
@@ -277,9 +282,14 @@ final class PlayerCharacterService
                     }
                 }
 
+                $contracts = $this->enrichCharactersWithAssets(
+                    $characters->map(static fn (PlayerCharacter $c): array => $c->toContractArray())->values()->all(),
+                    $cleanWorldId,
+                );
+
                 return [
                     'world_id' => $cleanWorldId,
-                    'data' => $characters->map(static fn (PlayerCharacter $c): array => $c->toContractArray())->values()->all(),
+                    'data' => $contracts,
                     'active_character_id' => $active !== null ? (string) $active->id : '',
                 ];
             },
@@ -371,7 +381,7 @@ final class PlayerCharacterService
                             ->update(['is_active' => false]);
                     }
 
-                    return PlayerCharacter::query()->create([
+                    $created = PlayerCharacter::query()->create([
                         'id' => strtoupper((string) Str::ulid()),
                         'user_sub' => $userSub,
                         'world_id' => $cleanWorldId,
@@ -389,9 +399,17 @@ final class PlayerCharacterService
                         'suspected_fields' => [],
                         'card_history' => $history,
                     ]);
+
+                    $equipLabels = array_values(array_filter(array_map(
+                        static fn (array $e): string => (string) ($e['value'] ?? ''),
+                        $visibility['visible_equipment'] ?? [],
+                    )));
+                    $this->economy?->provisionStarterAssetsForCharacter($created, $policy, $equipLabels, $startTs);
+
+                    return $created;
                 });
 
-                return $character->toContractArray();
+                return $this->enrichCharactersWithAssets([$character->toContractArray()], $cleanWorldId)[0];
             },
         );
     }
@@ -534,7 +552,7 @@ final class PlayerCharacterService
                     $character->save();
                 });
 
-                return $character->refresh()->toContractArray();
+                return $this->enrichCharactersWithAssets([$character->refresh()->toContractArray()], $worldId)[0];
             },
         );
     }
@@ -676,6 +694,19 @@ final class PlayerCharacterService
         return $character;
     }
 
+    /**
+     * @param  list<array<string, mixed>>  $contracts
+     * @return list<array<string, mixed>>
+     */
+    private function enrichCharactersWithAssets(array $contracts, string $worldId): array
+    {
+        if ($this->economy === null) {
+            return $contracts;
+        }
+
+        return $this->economy->attachAssetsToCharacters($contracts, $worldId);
+    }
+
     private function createMinimalistStarter(string $userSub, string $worldId = World::DEFAULT_WORLD_ID): PlayerCharacter
     {
         $policy = $this->resolveCreationPolicy($worldId);
@@ -684,7 +715,7 @@ final class PlayerCharacterService
         $age = $policy['default_age'];
         $birth = StarCalendar::deriveBirth($startTime, $age);
 
-        return PlayerCharacter::query()->create([
+        $starter = PlayerCharacter::query()->create([
             'id' => strtoupper((string) Str::ulid()),
             'user_sub' => $userSub,
             'world_id' => $policy['world_id'],
@@ -715,6 +746,10 @@ final class PlayerCharacterService
                 ],
             ],
         ]);
+
+        $this->economy?->provisionStarterAssetsForCharacter($starter, $policy, [], $startTs);
+
+        return $starter;
     }
 
     /**

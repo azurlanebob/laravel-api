@@ -347,6 +347,8 @@
     "max_starting_equipment_tier": 1,
     "max_starting_traits": 2,
     "default_age": 20,
+    "default_currency_id": "orion_standard",
+    "default_starting_balance": 50,
     "default_appearance_template": "ordinary",
     "default_appearance_notes": "一般長相",
     "appearance_templates": [

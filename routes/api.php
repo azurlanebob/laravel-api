@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\ChatHotPath\Http\Controllers\HealthController;
 use App\Modules\ChatHotPath\Http\Controllers\MessageController;
 use App\Modules\ChatHotPath\Http\Controllers\NpcAvatarController;
+use App\Modules\Economy\Http\Controllers\EconomyController;
 use App\Modules\MediaStorage\Http\Controllers\UploadController;
 use App\Modules\PlayerIdentity\Http\Controllers\CalendarController;
 use App\Modules\PlayerIdentity\Http\Controllers\CharacterController;
@@ -19,6 +20,8 @@ Route::get('/healthz', HealthController::class);
 Route::prefix('v1')->group(function (): void {
     Route::get('/worlds', [WorldController::class, 'index']);
     Route::get('/worlds/{worldId}', [WorldController::class, 'show'])
+        ->where('worldId', '[A-Za-z0-9_-]+');
+    Route::get('/worlds/{worldId}/currencies', [EconomyController::class, 'worldCurrencies'])
         ->where('worldId', '[A-Za-z0-9_-]+');
 
     Route::prefix('internal')->middleware(InternalTokenMiddleware::class)->group(function (): void {
@@ -43,6 +46,11 @@ Route::prefix('v1')->group(function (): void {
     Route::patch('/characters/{id}', [CharacterController::class, 'update'])
         ->where('id', '[A-Za-z0-9]{10,32}');
     Route::post('/characters/{id}/activate', [CharacterController::class, 'activate'])
+        ->where('id', '[A-Za-z0-9]{10,32}');
+
+    Route::get('/characters/{id}/assets', [EconomyController::class, 'characterAssets'])
+        ->where('id', '[A-Za-z0-9]{10,32}');
+    Route::match(['post', 'patch', 'put', 'delete'], '/characters/{id}/assets', [EconomyController::class, 'lockedAssetsMutation'])
         ->where('id', '[A-Za-z0-9]{10,32}');
 
     Route::get('/characters/{id}/npc-knowledge', [NpcKnowledgeController::class, 'index'])
