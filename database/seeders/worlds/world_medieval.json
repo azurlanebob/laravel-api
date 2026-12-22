@@ -327,6 +327,19 @@
         "extroversion": [40, 75],
         "directness": [40, 75]
       }
+    },
+    "farmer": {
+      "key": "farmer",
+      "label": "農夫",
+      "translations": {"en": "Farmer", "zh-TW": "農夫", "zh-CN": "农夫", "ja": "農夫"},
+      "dimensions": {
+        "courage": [30, 60],
+        "suspicion": [35, 65],
+        "proactivity": [40, 70],
+        "altruism": [50, 85],
+        "extroversion": [40, 70],
+        "directness": [55, 85]
+      }
     }
   },
   "starting_character_policy": {

@@ -9,6 +9,10 @@ use Illuminate\Database\Eloquent\Model;
 
 final class NpcCharacterKnowledge extends Model
 {
+    public const string VISIBILITY_CHARACTER = 'character';
+
+    public const string VISIBILITY_WORLD = 'world';
+
     protected $table = 'npc_character_knowledge';
 
     protected $keyType = 'string';
@@ -20,6 +24,7 @@ final class NpcCharacterKnowledge extends Model
         'world_id',
         'npc_id',
         'target_character_id',
+        'visibility',
         'fact_category',
         'fact_content',
         'source_type',
@@ -73,6 +78,7 @@ final class NpcCharacterKnowledge extends Model
             'world_id' => (string) ($this->world_id ?: 'world_medieval'),
             'npc_id' => (string) $this->npc_id,
             'target_character_id' => (string) $this->target_character_id,
+            'visibility' => (string) ($this->visibility ?: self::VISIBILITY_CHARACTER),
             'fact_category' => (string) $this->fact_category,
             'fact_content' => (string) $this->fact_content,
             'source_type' => (string) $this->source_type,
