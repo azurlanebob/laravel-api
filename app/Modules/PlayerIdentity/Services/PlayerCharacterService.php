@@ -556,8 +556,11 @@ final class PlayerCharacterService
             'tidb.npc_character_knowledge.list',
             ['db.system' => 'mysql', 'db.operation' => 'SELECT', 'db.sql.table' => 'npc_character_knowledge'],
             function () use ($character, $characterId, $npcId, $asOfStarTimestamp): array {
+                $worldId = (string) ($character->world_id ?: World::DEFAULT_WORLD_ID);
                 $query = NpcCharacterKnowledge::query()
+                    ->where('world_id', $worldId)
                     ->where('target_character_id', $characterId)
+                    ->where('visibility', NpcCharacterKnowledge::VISIBILITY_CHARACTER)
                     ->orderByDesc('learned_star_timestamp')
                     ->orderByDesc('learned_at')
                     ->orderByDesc('id');
@@ -610,11 +613,20 @@ final class PlayerCharacterService
                 }
                 $starTs = StarCalendar::toTimestamp($starTime);
 
+                $visibility = isset($input['visibility']) && in_array(
+                    (string) $input['visibility'],
+                    [NpcCharacterKnowledge::VISIBILITY_CHARACTER, NpcCharacterKnowledge::VISIBILITY_WORLD],
+                    true,
+                )
+                    ? (string) $input['visibility']
+                    : NpcCharacterKnowledge::VISIBILITY_CHARACTER;
+
                 $record = NpcCharacterKnowledge::query()->create([
                     'id' => strtoupper((string) Str::ulid()),
                     'world_id' => (string) ($character->world_id ?: World::DEFAULT_WORLD_ID),
                     'npc_id' => trim((string) $input['npc_id']),
                     'target_character_id' => $characterId,
+                    'visibility' => $visibility,
                     'fact_category' => trim((string) $input['fact_category']),
                     'fact_content' => mb_substr(trim((string) $input['fact_content']), 0, 255),
                     'source_type' => trim((string) $input['source_type']),
