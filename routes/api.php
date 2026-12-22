@@ -10,6 +10,7 @@ use App\Modules\MediaStorage\Http\Controllers\UploadController;
 use App\Modules\PlayerIdentity\Http\Controllers\CalendarController;
 use App\Modules\PlayerIdentity\Http\Controllers\CharacterController;
 use App\Modules\PlayerIdentity\Http\Controllers\NpcKnowledgeController;
+use App\Modules\Storybook\Http\Controllers\StorybookController;
 use App\Modules\World\Http\Controllers\InternalWorldController;
 use App\Modules\World\Http\Controllers\LocationController;
 use App\Modules\World\Http\Controllers\WorldController;
@@ -45,6 +46,13 @@ Route::prefix('v1')->group(function (): void {
 
     Route::get('/npcs/{npcId}/avatars', [NpcAvatarController::class, 'index'])
         ->where('npcId', '[A-Za-z0-9_-]+');
+
+    Route::get('/storybooks', [StorybookController::class, 'index']);
+    Route::get('/storybooks/{entityType}/{entityId}', [StorybookController::class, 'show'])
+        ->whereIn('entityType', ['character', 'npc'])
+        ->where('entityId', '[A-Za-z0-9_-]{1,64}');
+    Route::patch('/storybooks/chapters/{chapterId}', [StorybookController::class, 'renameChapter'])
+        ->where('chapterId', '[A-Za-z0-9_-]{1,32}');
 
     Route::post('/uploads/presign', [UploadController::class, 'presign']);
 
