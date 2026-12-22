@@ -11,6 +11,7 @@ use App\Modules\PlayerIdentity\Http\Controllers\CalendarController;
 use App\Modules\PlayerIdentity\Http\Controllers\CharacterController;
 use App\Modules\PlayerIdentity\Http\Controllers\NpcKnowledgeController;
 use App\Modules\World\Http\Controllers\InternalWorldController;
+use App\Modules\World\Http\Controllers\LocationController;
 use App\Modules\World\Http\Controllers\WorldController;
 use App\Modules\World\Http\Middleware\InternalTokenMiddleware;
 use Illuminate\Support\Facades\Route;
@@ -23,6 +24,12 @@ Route::prefix('v1')->group(function (): void {
         ->where('worldId', '[A-Za-z0-9_-]+');
     Route::get('/worlds/{worldId}/currencies', [EconomyController::class, 'worldCurrencies'])
         ->where('worldId', '[A-Za-z0-9_-]+');
+    Route::get('/worlds/{worldId}/locations', [LocationController::class, 'index'])
+        ->where('worldId', '[A-Za-z0-9_-]+');
+    Route::get('/locations/{locationId}/state', [LocationController::class, 'state'])
+        ->where('locationId', '[A-Za-z0-9_-]+');
+    Route::get('/locations/{locationId}/visuals', [LocationController::class, 'visuals'])
+        ->where('locationId', '[A-Za-z0-9_-]+');
 
     Route::prefix('internal')->middleware(InternalTokenMiddleware::class)->group(function (): void {
         Route::get('/worlds/{worldId}', [InternalWorldController::class, 'show'])
