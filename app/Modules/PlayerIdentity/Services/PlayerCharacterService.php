@@ -9,6 +9,8 @@ use App\Modules\PlayerIdentity\Models\NpcCharacterKnowledge;
 use App\Modules\PlayerIdentity\Models\PlayerCharacter;
 use App\Modules\PlayerIdentity\Models\Region;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
+use App\Modules\World\Models\World;
+use App\Modules\World\Services\WorldPackService;
 use App\Support\Tracing\OtlpTracer;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
@@ -58,53 +60,209 @@ final class PlayerCharacterService
 
     public function __construct(
         private readonly OtlpTracer $tracer,
+        private readonly ?WorldPackService $worldPacks = null,
     ) {}
 
     /**
-     * List calendars and regions for multi-kingdom calendar conversion.
+     * Resolve whitelists and starter policy for a given world_id (with safe defaults).
      *
-     * @return array{calendars: list<array<string, mixed>>, regions: list<array<string, mixed>>}
+     * @return array{
+     *     world_id: string,
+     *     default_actor_label: string,
+     *     default_origin_label: string,
+     *     default_age: int,
+     *     default_start_time: array{year: int, month: int, day: int, hour: int, minute: int},
+     *     default_appearance_template: string,
+     *     default_appearance_notes: string,
+     *     races: list<string>,
+     *     genders: list<string>,
+     *     body_types: list<string>,
+     *     appearance_templates: array<string, string>,
+     *     visible_equipment: list<string>
+     * }
      */
-    public function listCalendarsAndRegions(): array
+    public function resolveCreationPolicy(string $worldId = World::DEFAULT_WORLD_ID): array
     {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+        $pack = $this->worldPacks?->getInternalWorldPack($cleanWorldId);
+
+        $races = self::RACE_WHITELIST;
+        $genders = self::GENDER_WHITELIST;
+        $bodyTypes = self::BODY_TYPE_WHITELIST;
+        $templates = self::APPEARANCE_TEMPLATES;
+        $equipment = self::VISIBLE_EQUIPMENT_WHITELIST;
+        $actorLabel = self::DEFAULT_NAME;
+        $originLabel = '旅人';
+        $defaultAge = 20;
+        $defaultStartTime = StarCalendar::defaultStartTime();
+        $defaultTpl = 'ordinary';
+        $defaultNotes = '一般長相';
+
+        if (is_array($pack)) {
+            $actorLabel = trim((string) ($pack['default_actor_label'] ?? $actorLabel)) ?: $actorLabel;
+            $originLabel = trim((string) ($pack['default_origin_label'] ?? $originLabel)) ?: $originLabel;
+
+            if (isset($pack['races']) && is_array($pack['races']) && $pack['races'] !== []) {
+                $extracted = $this->extractLabelsOrKeys($pack['races']);
+                if ($extracted !== []) {
+                    $races = $extracted;
+                }
+            }
+
+            $policy = is_array($pack['starting_character_policy'] ?? null) ? $pack['starting_character_policy'] : [];
+            if (isset($policy['default_age']) && (int) $policy['default_age'] > 0) {
+                $defaultAge = (int) $policy['default_age'];
+            }
+            if (isset($policy['default_appearance_template']) && trim((string) $policy['default_appearance_template']) !== '') {
+                $defaultTpl = trim((string) $policy['default_appearance_template']);
+            }
+            if (isset($policy['default_appearance_notes']) && trim((string) $policy['default_appearance_notes']) !== '') {
+                $defaultNotes = trim((string) $policy['default_appearance_notes']);
+            }
+            if (isset($policy['genders']) && is_array($policy['genders']) && $policy['genders'] !== []) {
+                $extracted = $this->extractLabelsOrKeys($policy['genders']);
+                if ($extracted !== []) {
+                    $genders = $extracted;
+                }
+            }
+            if (isset($policy['body_types']) && is_array($policy['body_types']) && $policy['body_types'] !== []) {
+                $extracted = $this->extractLabelsOrKeys($policy['body_types']);
+                if ($extracted !== []) {
+                    $bodyTypes = $extracted;
+                }
+            }
+            if (isset($policy['appearance_templates']) && is_array($policy['appearance_templates']) && $policy['appearance_templates'] !== []) {
+                $tplMap = [];
+                foreach ($policy['appearance_templates'] as $item) {
+                    if (is_array($item) && ! empty($item['key'])) {
+                        $k = (string) $item['key'];
+                        $tplMap[$k] = (string) ($item['label'] ?? $k);
+                    }
+                }
+                if ($tplMap !== []) {
+                    $templates = $tplMap;
+                    if (! array_key_exists($defaultTpl, $templates)) {
+                        $defaultTpl = (string) array_key_first($templates);
+                    }
+                    $defaultNotes = $templates[$defaultTpl];
+                }
+            }
+            if (isset($policy['visible_equipment_whitelist']) && is_array($policy['visible_equipment_whitelist'])) {
+                $extracted = $this->extractLabelsOrKeys($policy['visible_equipment_whitelist']);
+                $equipment = $extracted;
+            }
+
+            $calCfg = is_array($pack['calendar_config'] ?? null) ? $pack['calendar_config'] : [];
+            if (isset($calCfg['default_start_time']) && is_array($calCfg['default_start_time'])) {
+                $defaultStartTime = StarCalendar::normalize($calCfg['default_start_time']);
+            }
+        }
+
         return [
-            'calendars' => Calendar::query()
-                ->orderByDesc('is_canonical')
-                ->orderBy('id')
-                ->get()
-                ->map(static fn (Calendar $c): array => $c->toContractArray())
-                ->values()
-                ->all(),
-            'regions' => Region::query()
-                ->orderBy('id')
-                ->get()
-                ->map(static fn (Region $r): array => $r->toContractArray())
-                ->values()
-                ->all(),
+            'world_id' => $cleanWorldId,
+            'default_actor_label' => $actorLabel,
+            'default_origin_label' => $originLabel,
+            'default_age' => $defaultAge,
+            'default_start_time' => $defaultStartTime,
+            'default_appearance_template' => $defaultTpl,
+            'default_appearance_notes' => $defaultNotes,
+            'races' => $races,
+            'genders' => $genders,
+            'body_types' => $bodyTypes,
+            'appearance_templates' => $templates,
+            'visible_equipment' => $equipment,
+        ];
+    }
+
+    public function worldExistsAndActive(string $worldId): bool
+    {
+        $clean = trim($worldId);
+        if ($clean === '') {
+            return true;
+        }
+        if ($this->worldPacks !== null) {
+            return $this->worldPacks->findActiveWorld($clean) !== null;
+        }
+
+        return $clean === World::DEFAULT_WORLD_ID;
+    }
+
+    /**
+     * List calendars and regions for multi-kingdom calendar conversion scoped by world_id.
+     *
+     * @return array{world_id: string, calendars: list<array<string, mixed>>, regions: list<array<string, mixed>>}
+     */
+    public function listCalendarsAndRegions(string $worldId = World::DEFAULT_WORLD_ID): array
+    {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+
+        $calendars = Calendar::query()
+            ->where('world_id', $cleanWorldId)
+            ->orderByDesc('is_canonical')
+            ->orderBy('id')
+            ->get()
+            ->map(static fn (Calendar $c): array => $c->toContractArray())
+            ->values()
+            ->all();
+
+        if ($calendars === [] && $this->worldPacks !== null) {
+            $pack = $this->worldPacks->getInternalWorldPack($cleanWorldId);
+            $eras = is_array($pack['calendar_config']['eras'] ?? null) ? $pack['calendar_config']['eras'] : [];
+            foreach ($eras as $era) {
+                if (! is_array($era) || empty($era['id'])) {
+                    continue;
+                }
+                $calendars[] = [
+                    'id' => (string) $era['id'],
+                    'world_id' => $cleanWorldId,
+                    'name' => (string) ($era['name'] ?? $era['id']),
+                    'era_label' => (string) ($era['era_label'] ?? $era['name'] ?? $era['id']),
+                    'year_offset' => (int) ($era['year_offset'] ?? 0),
+                    'is_canonical' => (bool) ($era['is_canonical'] ?? false),
+                ];
+            }
+        }
+
+        $regions = Region::query()
+            ->where('world_id', $cleanWorldId)
+            ->orderBy('id')
+            ->get()
+            ->map(static fn (Region $r): array => $r->toContractArray())
+            ->values()
+            ->all();
+
+        return [
+            'world_id' => $cleanWorldId,
+            'calendars' => $calendars,
+            'regions' => $regions,
         ];
     }
 
     /**
-     * List all characters belonging to a user, provisioning a minimalist "無名旅人" starter if none exist.
+     * List all characters belonging to a user within a world_id, provisioning a minimalist starter if none exist.
      *
-     * @return array{data: list<array<string, mixed>>, active_character_id: string}
+     * @return array{world_id: string, data: list<array<string, mixed>>, active_character_id: string}
      */
-    public function listCharacters(string $userSub): array
+    public function listCharacters(string $userSub, string $worldId = World::DEFAULT_WORLD_ID): array
     {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+
         return $this->tracer->traceChild(
             'tidb.player_characters.list',
-            ['db.system' => 'mysql', 'db.operation' => 'SELECT', 'db.sql.table' => 'player_characters'],
-            function () use ($userSub): array {
+            ['db.system' => 'mysql', 'db.operation' => 'SELECT', 'db.sql.table' => 'player_characters', 'world_id' => $cleanWorldId],
+            function () use ($userSub, $cleanWorldId): array {
                 $characters = PlayerCharacter::query()
                     ->where('user_sub', $userSub)
+                    ->where('world_id', $cleanWorldId)
                     ->orderByDesc('is_active')
                     ->orderBy('created_at')
                     ->get();
 
                 if ($characters->isEmpty()) {
-                    $starter = $this->createMinimalistStarter($userSub);
+                    $starter = $this->createMinimalistStarter($userSub, $cleanWorldId);
 
                     return [
+                        'world_id' => $cleanWorldId,
                         'data' => [$starter->toContractArray()],
                         'active_character_id' => (string) $starter->id,
                     ];
@@ -120,6 +278,7 @@ final class PlayerCharacterService
                 }
 
                 return [
+                    'world_id' => $cleanWorldId,
                     'data' => $characters->map(static fn (PlayerCharacter $c): array => $c->toContractArray())->values()->all(),
                     'active_character_id' => $active !== null ? (string) $active->id : '',
                 ];
@@ -134,14 +293,24 @@ final class PlayerCharacterService
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
      */
-    public function createCharacter(string $userSub, array $input): array
+    public function createCharacter(string $userSub, array $input, string $worldId = World::DEFAULT_WORLD_ID): array
     {
+        $policy = $this->resolveCreationPolicy(
+            isset($input['world_id']) && is_string($input['world_id']) && trim($input['world_id']) !== ''
+                ? trim($input['world_id'])
+                : $worldId
+        );
+        $cleanWorldId = $policy['world_id'];
+
         return $this->tracer->traceChild(
             'tidb.player_characters.create',
-            ['db.system' => 'mysql', 'db.operation' => 'INSERT', 'db.sql.table' => 'player_characters'],
-            function () use ($userSub, $input): array {
+            ['db.system' => 'mysql', 'db.operation' => 'INSERT', 'db.sql.table' => 'player_characters', 'world_id' => $cleanWorldId],
+            function () use ($userSub, $input, $policy, $cleanWorldId): array {
                 $shouldActivate = array_key_exists('activate', $input) ? (bool) $input['activate'] : true;
-                $hasAny = PlayerCharacter::query()->where('user_sub', $userSub)->exists();
+                $hasAny = PlayerCharacter::query()
+                    ->where('user_sub', $userSub)
+                    ->where('world_id', $cleanWorldId)
+                    ->exists();
                 if (! $hasAny) {
                     $shouldActivate = true;
                 }
@@ -152,11 +321,11 @@ final class PlayerCharacterService
                 $startTime = StarCalendar::resolveCreationStartTime(
                     isset($input['starting_star_time']) && is_array($input['starting_star_time'])
                         ? $input['starting_star_time']
-                        : StarCalendar::defaultStartTime(),
+                        : $policy['default_start_time'],
                     $topPeriod,
                 );
                 $startTs = StarCalendar::toTimestamp($startTime);
-                $age = max(1, (int) ($input['age'] ?? 20));
+                $age = max(1, (int) ($input['age'] ?? $policy['default_age']));
                 $birth = StarCalendar::deriveBirth($startTime, $age);
 
                 $rawVis = isset($input['visibility_profile']) && is_array($input['visibility_profile'])
@@ -165,15 +334,15 @@ final class PlayerCharacterService
                 if (! isset($rawVis['appearance_template']) && isset($input['appearance_template'])) {
                     $rawVis['appearance_template'] = (string) $input['appearance_template'];
                 }
-                $visibility = $this->normalizeWhitelistedVisibility($rawVis);
+                $visibility = $this->normalizeWhitelistedVisibility($rawVis, $policy);
                 $appearanceTemplate = $visibility['appearance_template'];
-                $identityCard = $this->defaultIdentityCard($startTime);
+                $identityCard = $this->defaultIdentityCard($startTime, $policy['default_origin_label']);
 
                 $history = [
                     [
                         'id' => strtoupper((string) Str::ulid()),
                         'field' => 'origin',
-                        'value' => '旅人',
+                        'value' => $policy['default_origin_label'],
                         'star_time' => $startTime,
                         'star_timestamp' => $startTs,
                         'suspected' => false,
@@ -183,7 +352,9 @@ final class PlayerCharacterService
 
                 $character = DB::transaction(function () use (
                     $userSub,
+                    $cleanWorldId,
                     $shouldActivate,
+                    $policy,
                     $appearanceTemplate,
                     $visibility,
                     $identityCard,
@@ -196,13 +367,15 @@ final class PlayerCharacterService
                     if ($shouldActivate) {
                         PlayerCharacter::query()
                             ->where('user_sub', $userSub)
+                            ->where('world_id', $cleanWorldId)
                             ->update(['is_active' => false]);
                     }
 
                     return PlayerCharacter::query()->create([
                         'id' => strtoupper((string) Str::ulid()),
                         'user_sub' => $userSub,
-                        'name' => self::DEFAULT_NAME,
+                        'world_id' => $cleanWorldId,
+                        'name' => $policy['default_actor_label'],
                         'is_active' => $shouldActivate,
                         'appearance_template' => $appearanceTemplate,
                         'visibility_profile' => $visibility,
@@ -349,10 +522,12 @@ final class PlayerCharacterService
             ['db.system' => 'mysql', 'db.operation' => 'UPDATE', 'db.sql.table' => 'player_characters'],
             function () use ($userSub, $characterId): array {
                 $character = $this->findOwnedCharacterOrFail($userSub, $characterId);
+                $worldId = (string) ($character->world_id ?: World::DEFAULT_WORLD_ID);
 
-                DB::transaction(function () use ($userSub, $character): void {
+                DB::transaction(function () use ($userSub, $worldId, $character): void {
                     PlayerCharacter::query()
                         ->where('user_sub', $userSub)
+                        ->where('world_id', $worldId)
                         ->update(['is_active' => false]);
 
                     $character->is_active = true;
@@ -437,6 +612,7 @@ final class PlayerCharacterService
 
                 $record = NpcCharacterKnowledge::query()->create([
                     'id' => strtoupper((string) Str::ulid()),
+                    'world_id' => (string) ($character->world_id ?: World::DEFAULT_WORLD_ID),
                     'npc_id' => trim((string) $input['npc_id']),
                     'target_character_id' => $characterId,
                     'fact_category' => trim((string) $input['fact_category']),
@@ -488,21 +664,26 @@ final class PlayerCharacterService
         return $character;
     }
 
-    private function createMinimalistStarter(string $userSub): PlayerCharacter
+    private function createMinimalistStarter(string $userSub, string $worldId = World::DEFAULT_WORLD_ID): PlayerCharacter
     {
-        $startTime = StarCalendar::defaultStartTime();
+        $policy = $this->resolveCreationPolicy($worldId);
+        $startTime = $policy['default_start_time'];
         $startTs = StarCalendar::toTimestamp($startTime);
-        $age = 20;
+        $age = $policy['default_age'];
         $birth = StarCalendar::deriveBirth($startTime, $age);
 
         return PlayerCharacter::query()->create([
             'id' => strtoupper((string) Str::ulid()),
             'user_sub' => $userSub,
-            'name' => self::DEFAULT_NAME,
+            'world_id' => $policy['world_id'],
+            'name' => $policy['default_actor_label'],
             'is_active' => true,
-            'appearance_template' => 'ordinary',
-            'visibility_profile' => $this->normalizeWhitelistedVisibility(['appearance_template' => 'ordinary']),
-            'identity_card' => $this->defaultIdentityCard($startTime),
+            'appearance_template' => $policy['default_appearance_template'],
+            'visibility_profile' => $this->normalizeWhitelistedVisibility(
+                ['appearance_template' => $policy['default_appearance_template']],
+                $policy,
+            ),
+            'identity_card' => $this->defaultIdentityCard($startTime, $policy['default_origin_label']),
             'starting_star_time' => $startTime,
             'current_star_time' => $startTime,
             'current_star_timestamp' => $startTs,
@@ -514,7 +695,7 @@ final class PlayerCharacterService
                 [
                     'id' => strtoupper((string) Str::ulid()),
                     'field' => 'origin',
-                    'value' => '旅人',
+                    'value' => $policy['default_origin_label'],
                     'star_time' => $startTime,
                     'star_timestamp' => $startTs,
                     'suspected' => false,
@@ -536,7 +717,7 @@ final class PlayerCharacterService
      *     backstory: string
      * }
      */
-    private function defaultIdentityCard(?array $startTime = null): array
+    private function defaultIdentityCard(?array $startTime = null, string $defaultOrigin = '旅人'): array
     {
         $starTime = $startTime ?? StarCalendar::defaultStartTime();
 
@@ -544,7 +725,7 @@ final class PlayerCharacterService
             'names' => [],
             'origins' => [
                 [
-                    'value' => '旅人',
+                    'value' => $defaultOrigin,
                     'status' => PlayerCharacter::STATUS_CONFIRMED,
                     'recorded_at' => Carbon::now('UTC')->toIso8601String(),
                     'recorded_star_time' => $starTime,
@@ -560,33 +741,47 @@ final class PlayerCharacterService
     }
 
     /**
-     * Strictly normalize visibility_profile against whitelisted starter templates.
+     * Strictly normalize visibility_profile against whitelisted starter templates of the active WorldPack.
      *
      * @param  mixed  $raw
+     * @param  ?array<string, mixed>  $policy
      * @return array{race: string, gender: string, body_type: string, appearance_template: string, appearance_notes: string, visible_equipment: list<array{value: string, status: string, recorded_at: string, note: string}>}
      */
-    private function normalizeWhitelistedVisibility(mixed $raw): array
+    private function normalizeWhitelistedVisibility(mixed $raw, ?array $policy = null): array
     {
         $in = is_array($raw) ? $raw : [];
+        $resolvedPolicy = $policy ?? $this->resolveCreationPolicy(World::DEFAULT_WORLD_ID);
 
-        $race = trim((string) ($in['race'] ?? '人類'));
-        if (! in_array($race, self::RACE_WHITELIST, true)) {
-            $race = '人類';
+        /** @var list<string> $raceList */
+        $raceList = $resolvedPolicy['races'];
+        /** @var list<string> $genderList */
+        $genderList = $resolvedPolicy['genders'];
+        /** @var list<string> $bodyList */
+        $bodyList = $resolvedPolicy['body_types'];
+        /** @var array<string, string> $templates */
+        $templates = $resolvedPolicy['appearance_templates'];
+        /** @var list<string> $equipList */
+        $equipList = $resolvedPolicy['visible_equipment'];
+
+        $race = trim((string) ($in['race'] ?? $raceList[0]));
+        if (! in_array($race, $raceList, true)) {
+            $race = $raceList[0];
         }
 
-        $gender = trim((string) ($in['gender'] ?? '未指定'));
-        if (! in_array($gender, self::GENDER_WHITELIST, true)) {
-            $gender = '未指定';
+        $gender = trim((string) ($in['gender'] ?? $genderList[0]));
+        if (! in_array($gender, $genderList, true)) {
+            $gender = $genderList[0];
         }
 
-        $bodyType = trim((string) ($in['body_type'] ?? '一般體型'));
-        if (! in_array($bodyType, self::BODY_TYPE_WHITELIST, true)) {
-            $bodyType = '一般體型';
+        $bodyType = trim((string) ($in['body_type'] ?? $bodyList[0]));
+        if (! in_array($bodyType, $bodyList, true)) {
+            $bodyType = $bodyList[0];
         }
 
-        $tpl = trim((string) ($in['appearance_template'] ?? 'ordinary'));
-        if (! array_key_exists($tpl, self::APPEARANCE_TEMPLATES)) {
-            $tpl = 'ordinary';
+        $defaultTpl = (string) ($resolvedPolicy['default_appearance_template'] ?? array_key_first($templates));
+        $tpl = trim((string) ($in['appearance_template'] ?? $defaultTpl));
+        if (! array_key_exists($tpl, $templates)) {
+            $tpl = $defaultTpl;
         }
 
         $nowIso = Carbon::now('UTC')->toIso8601String();
@@ -595,7 +790,7 @@ final class PlayerCharacterService
         if (isset($in['visible_equipment']) && is_array($in['visible_equipment'])) {
             foreach ($in['visible_equipment'] as $item) {
                 $clean = is_array($item) ? trim((string) ($item['value'] ?? '')) : trim((string) $item);
-                if (in_array($clean, self::VISIBLE_EQUIPMENT_WHITELIST, true) && ! isset($seenEq[$clean])) {
+                if (in_array($clean, $equipList, true) && ! isset($seenEq[$clean])) {
                     $seenEq[$clean] = true;
                     $equipment[] = [
                         'value' => $clean,
@@ -612,9 +807,30 @@ final class PlayerCharacterService
             'gender' => $gender,
             'body_type' => $bodyType,
             'appearance_template' => $tpl,
-            'appearance_notes' => self::APPEARANCE_TEMPLATES[$tpl],
+            'appearance_notes' => $templates[$tpl] ?? $resolvedPolicy['default_appearance_notes'],
             'visible_equipment' => $equipment,
         ];
+    }
+
+    /**
+     * @param  list<mixed>  $items
+     * @return list<string>
+     */
+    private function extractLabelsOrKeys(array $items): array
+    {
+        $out = [];
+        foreach ($items as $item) {
+            if (is_string($item) && trim($item) !== '') {
+                $out[] = trim($item);
+            } elseif (is_array($item)) {
+                $val = trim((string) ($item['label'] ?? $item['key'] ?? ''));
+                if ($val !== '') {
+                    $out[] = $val;
+                }
+            }
+        }
+
+        return array_values(array_unique($out));
     }
 
     /**

@@ -16,6 +16,7 @@ final class Region extends Model
 
     protected $fillable = [
         'id',
+        'world_id',
         'name',
         'default_calendar_id',
         'climate_profile',
@@ -29,12 +30,13 @@ final class Region extends Model
     }
 
     /**
-     * @return array{id: string, name: string, default_calendar_id: string, climate_profile: array<string, mixed>}
+     * @return array{id: string, world_id: string, name: string, default_calendar_id: string, climate_profile: array<string, mixed>}
      */
     public function toContractArray(): array
     {
         return [
             'id' => (string) $this->id,
+            'world_id' => (string) ($this->world_id ?: 'world_medieval'),
             'name' => (string) $this->name,
             'default_calendar_id' => (string) $this->default_calendar_id,
             'climate_profile' => is_array($this->climate_profile) ? $this->climate_profile : [],

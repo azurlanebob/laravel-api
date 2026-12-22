@@ -16,6 +16,7 @@ final class Calendar extends Model
 
     protected $fillable = [
         'id',
+        'world_id',
         'name',
         'era_label',
         'year_offset',
@@ -31,12 +32,13 @@ final class Calendar extends Model
     }
 
     /**
-     * @return array{id: string, name: string, era_label: string, year_offset: int, is_canonical: bool}
+     * @return array{id: string, world_id: string, name: string, era_label: string, year_offset: int, is_canonical: bool}
      */
     public function toContractArray(): array
     {
         return [
             'id' => (string) $this->id,
+            'world_id' => (string) ($this->world_id ?: 'world_medieval'),
             'name' => (string) $this->name,
             'era_label' => (string) $this->era_label,
             'year_offset' => (int) $this->year_offset,

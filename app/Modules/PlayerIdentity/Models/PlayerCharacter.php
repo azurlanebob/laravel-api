@@ -24,6 +24,7 @@ final class PlayerCharacter extends Model
     protected $fillable = [
         'id',
         'user_sub',
+        'world_id',
         'name',
         'is_active',
         'appearance_template',
@@ -117,6 +118,7 @@ final class PlayerCharacter extends Model
         return [
             'id' => (string) $this->id,
             'user_sub' => (string) $this->user_sub,
+            'world_id' => (string) ($this->world_id ?: 'world_medieval'),
             'name' => (string) $this->name,
             'is_active' => (bool) $this->is_active,
             'appearance_template' => $template,

@@ -7,6 +7,7 @@ namespace App\Modules\PlayerIdentity\Http\Controllers;
 use App\Modules\PlayerIdentity\Services\PlayerCharacterService;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
 use App\Modules\PlayerIdentity\Support\UserContextResolver;
+use App\Modules\World\Models\World;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -25,8 +26,19 @@ final class CharacterController
             return response()->json(['message' => 'Authentication required.'], 401);
         }
 
+        $worldId = trim((string) $request->query('world_id', World::DEFAULT_WORLD_ID));
+        if ($worldId === '') {
+            $worldId = World::DEFAULT_WORLD_ID;
+        }
+        if (! $this->service->worldExistsAndActive($worldId)) {
+            return response()->json([
+                'message' => 'Unknown or inactive world_id.',
+                'errors' => ['world_id' => ['The selected world_id is invalid.']],
+            ], 422);
+        }
+
         return response()->json(
-            $this->service->listCharacters($user->sub),
+            $this->service->listCharacters($user->sub, $worldId),
         );
     }
 
@@ -37,7 +49,21 @@ final class CharacterController
             return response()->json(['message' => 'Authentication required.'], 401);
         }
 
+        $worldId = trim((string) ($request->input('world_id', $request->query('world_id', World::DEFAULT_WORLD_ID))));
+        if ($worldId === '') {
+            $worldId = World::DEFAULT_WORLD_ID;
+        }
+        if (! $this->service->worldExistsAndActive($worldId)) {
+            return response()->json([
+                'message' => 'Unknown or inactive world_id.',
+                'errors' => ['world_id' => ['The selected world_id is invalid.']],
+            ], 422);
+        }
+
+        $policy = $this->service->resolveCreationPolicy($worldId);
+
         $validated = $request->validate([
+            'world_id' => ['sometimes', 'string', 'max:64'],
             'activate' => ['sometimes', 'boolean'],
             'age' => ['required', 'integer', 'min:1'],
             'time_period' => ['sometimes', 'string', Rule::in(StarCalendar::CREATION_PERIOD_VALUES)],
@@ -51,26 +77,26 @@ final class CharacterController
             'appearance_template' => [
                 'sometimes',
                 'string',
-                Rule::in(array_keys(PlayerCharacterService::APPEARANCE_TEMPLATES)),
+                Rule::in(array_keys($policy['appearance_templates'])),
             ],
             'visibility_profile' => ['sometimes', 'array'],
-            'visibility_profile.race' => ['sometimes', 'string', Rule::in(PlayerCharacterService::RACE_WHITELIST)],
-            'visibility_profile.gender' => ['sometimes', 'string', Rule::in(PlayerCharacterService::GENDER_WHITELIST)],
-            'visibility_profile.body_type' => ['sometimes', 'string', Rule::in(PlayerCharacterService::BODY_TYPE_WHITELIST)],
+            'visibility_profile.race' => ['sometimes', 'string', Rule::in($policy['races'])],
+            'visibility_profile.gender' => ['sometimes', 'string', Rule::in($policy['genders'])],
+            'visibility_profile.body_type' => ['sometimes', 'string', Rule::in($policy['body_types'])],
             'visibility_profile.appearance_template' => [
                 'sometimes',
                 'string',
-                Rule::in(array_keys(PlayerCharacterService::APPEARANCE_TEMPLATES)),
+                Rule::in(array_keys($policy['appearance_templates'])),
             ],
             'visibility_profile.visible_equipment' => ['sometimes', 'array', 'max:5'],
             'visibility_profile.visible_equipment.*' => [
                 'string',
-                Rule::in(PlayerCharacterService::VISIBLE_EQUIPMENT_WHITELIST),
+                Rule::in($policy['visible_equipment']),
             ],
         ]);
 
         return response()->json(
-            ['data' => $this->service->createCharacter($user->sub, $validated)],
+            ['data' => $this->service->createCharacter($user->sub, $validated, $worldId)],
             201,
         );
     }

@@ -9,11 +9,25 @@ use App\Modules\MediaStorage\Http\Controllers\UploadController;
 use App\Modules\PlayerIdentity\Http\Controllers\CalendarController;
 use App\Modules\PlayerIdentity\Http\Controllers\CharacterController;
 use App\Modules\PlayerIdentity\Http\Controllers\NpcKnowledgeController;
+use App\Modules\World\Http\Controllers\InternalWorldController;
+use App\Modules\World\Http\Controllers\WorldController;
+use App\Modules\World\Http\Middleware\InternalTokenMiddleware;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/healthz', HealthController::class);
 
 Route::prefix('v1')->group(function (): void {
+    Route::get('/worlds', [WorldController::class, 'index']);
+    Route::get('/worlds/{worldId}', [WorldController::class, 'show'])
+        ->where('worldId', '[A-Za-z0-9_-]+');
+
+    Route::prefix('internal')->middleware(InternalTokenMiddleware::class)->group(function (): void {
+        Route::get('/worlds/{worldId}', [InternalWorldController::class, 'show'])
+            ->where('worldId', '[A-Za-z0-9_-]+');
+        Route::put('/worlds/{worldId}', [InternalWorldController::class, 'upsert'])
+            ->where('worldId', '[A-Za-z0-9_-]+');
+    });
+
     Route::get('/calendars', [CalendarController::class, 'index']);
 
     Route::get('/rooms/{roomId}/messages', [MessageController::class, 'index'])

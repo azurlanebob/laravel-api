@@ -17,6 +17,7 @@ final class NpcCharacterKnowledge extends Model
 
     protected $fillable = [
         'id',
+        'world_id',
         'npc_id',
         'target_character_id',
         'fact_category',
@@ -69,6 +70,7 @@ final class NpcCharacterKnowledge extends Model
 
         return [
             'id' => (string) $this->id,
+            'world_id' => (string) ($this->world_id ?: 'world_medieval'),
             'npc_id' => (string) $this->npc_id,
             'target_character_id' => (string) $this->target_character_id,
             'fact_category' => (string) $this->fact_category,
