@@ -159,6 +159,171 @@ final class EconomyService
     }
 
     /**
+     * Provision Layer-1-validated starter wallet, gold bars, promissory notes, equipped gear,
+     * and carried satchel items for an advanced narrative character creation.
+     *
+     * @param  array<string, mixed>  $creationPolicy
+     * @param  list<array<string, mixed>>  $equippedItems
+     * @param  list<array<string, mixed>>  $carriedItems
+     * @param  list<array<string, mixed>>  $wealthNotes
+     */
+    public function provisionAdvancedStarterAssets(
+        PlayerCharacter $character,
+        array $creationPolicy,
+        int $walletCopper,
+        int $goldBars,
+        array $wealthNotes,
+        array $equippedItems,
+        array $carriedItems,
+        int $starTs,
+        string $locale = 'zh-TW',
+    ): void {
+        if (! Schema::hasTable('currencies') || ! Schema::hasTable('wallets') || ! Schema::hasTable('inventories')) {
+            return;
+        }
+
+        $worldId = (string) ($character->world_id ?: World::DEFAULT_WORLD_ID);
+        $pack = $this->worldPacks?->getInternalWorldPack($worldId);
+        $rawPolicy = is_array($pack['starting_character_policy'] ?? null)
+            ? $pack['starting_character_policy']
+            : [];
+
+        $defaultCurrencyId = trim((string) ($creationPolicy['default_currency_id'] ?? $rawPolicy['default_currency_id'] ?? ''));
+        $currency = null;
+        if ($defaultCurrencyId !== '') {
+            $currency = Currency::query()
+                ->where('world_id', $worldId)
+                ->where('id', $defaultCurrencyId)
+                ->where('is_active', true)
+                ->first();
+        }
+        if ($currency === null) {
+            $currency = Currency::query()
+                ->where('world_id', $worldId)
+                ->where('is_default', true)
+                ->where('is_active', true)
+                ->first();
+        }
+
+        if ($currency !== null) {
+            Wallet::query()->create([
+                'id' => strtoupper((string) Str::ulid()),
+                'world_id' => $worldId,
+                'owner_type' => Wallet::OWNER_CHARACTER,
+                'owner_id' => $character->id,
+                'currency_id' => $currency->id,
+                'balance' => max(0, $walletCopper),
+                'updated_star_timestamp' => $starTs,
+            ]);
+        }
+
+        $templates = ItemTemplate::query()
+            ->where('world_id', $worldId)
+            ->get();
+        $goldBarTpl = $templates->firstWhere('code', 'gold_bar');
+
+        if ($goldBars > 0) {
+            InventoryItem::query()->create([
+                'id' => strtoupper((string) Str::ulid()),
+                'world_id' => $worldId,
+                'owner_type' => InventoryItem::OWNER_CHARACTER,
+                'owner_id' => $character->id,
+                'template_id' => $goldBarTpl?->id,
+                'custom_name' => $goldBarTpl ? $goldBarTpl->canonical_name : 'Gold Bar',
+                'original_name' => '金塊',
+                'source_locale' => $locale,
+                'translations' => $goldBarTpl
+                    ? ($goldBarTpl->translations ?? ['en' => 'Gold Bar', 'zh-TW' => '金塊'])
+                    : ['en' => 'Gold Bar', 'zh-TW' => '金塊'],
+                'category' => 'currency_item',
+                'quantity' => $goldBars,
+                'item_status' => InventoryItem::STATUS_INTACT,
+                'instance_stats' => [],
+                'acquired_star_timestamp' => $starTs,
+                'updated_star_timestamp' => $starTs,
+                'is_trackable' => true,
+                'condition_score' => 100,
+            ]);
+        }
+
+        foreach ($wealthNotes as $note) {
+            $noteName = trim((string) ($note['name'] ?? ''));
+            $noteNameEN = trim((string) ($note['name_en'] ?? $noteName));
+            $faceValue = max(0, (int) ($note['value_copper'] ?? 0));
+            if ($noteName === '') {
+                continue;
+            }
+            $tr = is_array($note['translations'] ?? null) ? $note['translations'] : [];
+            $tr['en'] = $noteNameEN !== '' ? $noteNameEN : $noteName;
+            $tr[$locale] = $noteName;
+
+            InventoryItem::query()->create([
+                'id' => strtoupper((string) Str::ulid()),
+                'world_id' => $worldId,
+                'owner_type' => InventoryItem::OWNER_CHARACTER,
+                'owner_id' => $character->id,
+                'template_id' => null,
+                'custom_name' => $tr['en'],
+                'original_name' => $noteName,
+                'source_locale' => $locale,
+                'translations' => $tr,
+                'category' => 'currency_item',
+                'quantity' => 1,
+                'item_status' => InventoryItem::STATUS_INTACT,
+                'instance_stats' => $faceValue > 0 ? ['face_value_copper' => $faceValue] : [],
+                'acquired_star_timestamp' => $starTs,
+                'updated_star_timestamp' => $starTs,
+                'is_trackable' => true,
+                'condition_score' => 100,
+            ]);
+        }
+
+        $insertGear = function (array $items, string $status) use ($worldId, $character, $templates, $starTs, $locale): void {
+            foreach ($items as $item) {
+                $name = trim((string) ($item['name'] ?? ''));
+                $nameEN = trim((string) ($item['name_en'] ?? $name));
+                if ($name === '') {
+                    continue;
+                }
+                $matched = $this->matchTemplateByLabel($templates->all(), $name, null)
+                    ?? $this->matchTemplateByLabel($templates->all(), $nameEN, null);
+                // Only link a template if its rarity_tier satisfies Tier 1 starter constraints
+                if ($matched !== null && (int) $matched->rarity_tier > 1) {
+                    $matched = null;
+                }
+                $tr = is_array($item['translations'] ?? null) ? $item['translations'] : [];
+                $tr['en'] = $nameEN !== '' ? $nameEN : $name;
+                $tr[$locale] = $name;
+
+                InventoryItem::query()->create([
+                    'id' => strtoupper((string) Str::ulid()),
+                    'world_id' => $worldId,
+                    'owner_type' => InventoryItem::OWNER_CHARACTER,
+                    'owner_id' => $character->id,
+                    'template_id' => $matched?->id,
+                    'custom_name' => $matched ? $matched->canonical_name : $tr['en'],
+                    'original_name' => $name,
+                    'source_locale' => $locale,
+                    'translations' => $matched ? array_merge($matched->translations ?? [], $tr) : $tr,
+                    'category' => (string) ($item['category'] ?? ($matched?->category ?? 'narrative')),
+                    'quantity' => 1,
+                    'item_status' => $status,
+                    'instance_stats' => ! empty($item['was_downgraded'])
+                        ? ['starter_tier' => 1, 'downgraded' => true]
+                        : ['starter_tier' => 1],
+                    'acquired_star_timestamp' => $starTs,
+                    'updated_star_timestamp' => $starTs,
+                    'is_trackable' => true,
+                    'condition_score' => 100,
+                ]);
+            }
+        };
+
+        $insertGear($equippedItems, InventoryItem::STATUS_EQUIPPED);
+        $insertGear($carriedItems, InventoryItem::STATUS_INTACT);
+    }
+
+    /**
      * Fetch read-only wallets and inventories strictly for an owned player character (never NPCs).
      *
      * @return array<string, mixed>

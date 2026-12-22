@@ -114,6 +114,25 @@ final class PlayerCharacter extends Model
         if ($appearanceNotes === '') {
             $appearanceNotes = '一般長相';
         }
+        $appearanceNotesEN = trim((string) ($vis['appearance_notes_en'] ?? ''));
+        $appearanceTranslations = is_array($vis['appearance_translations'] ?? null)
+            ? $vis['appearance_translations']
+            : [];
+
+        $visPayload = [
+            'race' => (string) ($vis['race'] ?? '人類'),
+            'gender' => (string) ($vis['gender'] ?? '未指定'),
+            'body_type' => (string) ($vis['body_type'] ?? '一般體型'),
+            'appearance_template' => $template,
+            'appearance_notes' => $appearanceNotes,
+            'visible_equipment' => self::normalizeEntryList($vis['visible_equipment'] ?? []),
+        ];
+        if ($appearanceNotesEN !== '') {
+            $visPayload['appearance_notes_en'] = $appearanceNotesEN;
+        }
+        if ($appearanceTranslations !== []) {
+            $visPayload['appearance_translations'] = $appearanceTranslations;
+        }
 
         return [
             'id' => (string) $this->id,
@@ -128,14 +147,7 @@ final class PlayerCharacter extends Model
             'starting_star_time' => $startTime,
             'current_star_time' => $currentTime,
             'current_star_timestamp' => $currentTs,
-            'visibility_profile' => [
-                'race' => (string) ($vis['race'] ?? '人類'),
-                'gender' => (string) ($vis['gender'] ?? '未指定'),
-                'body_type' => (string) ($vis['body_type'] ?? '一般體型'),
-                'appearance_template' => $template,
-                'appearance_notes' => $appearanceNotes,
-                'visible_equipment' => self::normalizeEntryList($vis['visible_equipment'] ?? []),
-            ],
+            'visibility_profile' => $visPayload,
             'identity_card' => [
                 'names' => self::normalizeEntryList($card['names'] ?? []),
                 'origins' => self::normalizeEntryList($card['origins'] ?? []),

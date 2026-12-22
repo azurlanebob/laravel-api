@@ -154,6 +154,60 @@ final class WorldPackService
     }
 
     /**
+     * Idempotently append a validated new fantasy race to worlds.races and clear shared cache.
+     * Should be called inside a DB transaction only when the player confirms character creation.
+     *
+     * @param  array<string, mixed>  $race
+     */
+    public function addRaceIdempotently(string $worldId, array $race): string
+    {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+        $world = World::query()->where('id', $cleanWorldId)->lockForUpdate()->first();
+        if ($world === null) {
+            return (string) ($race['label'] ?? '人類');
+        }
+
+        $key = mb_strtolower(trim((string) ($race['key'] ?? '')));
+        $label = trim((string) ($race['label'] ?? ''));
+        if ($key === '' || $label === '') {
+            return $label !== '' ? $label : '人類';
+        }
+
+        $existingRaces = is_array($world->races) ? $world->races : [];
+        foreach ($existingRaces as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $itemKey = mb_strtolower(trim((string) ($item['key'] ?? '')));
+            $itemLabel = trim((string) ($item['label'] ?? ''));
+            if ($itemKey === $key || mb_strtolower($itemLabel) === mb_strtolower($label)) {
+                return $itemLabel !== '' ? $itemLabel : $label;
+            }
+            $tr = is_array($item['translations'] ?? null) ? $item['translations'] : [];
+            foreach ($tr as $localized) {
+                if (is_string($localized) && mb_strtolower(trim($localized)) === mb_strtolower($label)) {
+                    return $itemLabel !== '' ? $itemLabel : $label;
+                }
+            }
+        }
+
+        $existingRaces[] = [
+            'key' => $key,
+            'label' => $label,
+            'translations' => is_array($race['translations'] ?? null) ? $race['translations'] : ['en' => $key, 'zh-TW' => $label],
+            'public_description' => (string) ($race['public_description'] ?? $label),
+            'visual_traits' => (string) ($race['visual_traits'] ?? $race['public_description'] ?? $label),
+            'visual_prompt_en' => (string) ($race['visual_prompt_en'] ?? 'fantasy humanoid traveler'),
+        ];
+
+        $world->races = $existingRaces;
+        $world->save();
+        $this->invalidateCache($cleanWorldId);
+
+        return $label;
+    }
+
+    /**
      * @param  array<string, mixed>  $payload
      */
     private function writeCache(string $worldId, array $payload): void

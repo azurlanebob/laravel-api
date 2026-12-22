@@ -49,6 +49,7 @@ Route::prefix('v1')->group(function (): void {
     Route::post('/uploads/presign', [UploadController::class, 'presign']);
 
     Route::get('/characters', [CharacterController::class, 'index']);
+    Route::post('/characters/preview', [CharacterController::class, 'preview']);
     Route::post('/characters', [CharacterController::class, 'store']);
     Route::patch('/characters/{id}', [CharacterController::class, 'update'])
         ->where('id', '[A-Za-z0-9]{10,32}');
