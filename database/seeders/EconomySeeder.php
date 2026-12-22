@@ -1,0 +1,575 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Database\Seeders;
+
+use App\Modules\World\Models\World;
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+
+final class EconomySeeder extends Seeder
+{
+    public function run(): void
+    {
+        $now = now('UTC');
+
+        if (Schema::hasTable('currencies')) {
+            $this->seedMedievalCurrencies($now);
+        }
+
+        if (Schema::hasTable('item_templates')) {
+            $this->seedMedievalItemTemplates($now);
+        }
+
+        if (Schema::hasTable('wallets') && Schema::hasTable('inventories')) {
+            $this->backfillCharactersAndDefaultNpcs($now);
+        }
+    }
+
+    private function seedMedievalCurrencies(mixed $now): void
+    {
+        $denominations = [
+            [
+                'key' => 'gold',
+                'label' => '金幣',
+                'multiplier' => 10000,
+                'translations' => [
+                    'en' => 'Gold',
+                    'zh-TW' => '金幣',
+                    'zh-CN' => '金币',
+                    'ja' => '金貨',
+                    'ko' => '금화',
+                    'es' => 'Oro',
+                    'pt-BR' => 'Ouro',
+                    'fr' => 'Or',
+                    'de' => 'Gold',
+                    'ru' => 'Золото',
+                    'id' => 'Emas',
+                ],
+            ],
+            [
+                'key' => 'silver',
+                'label' => '銀幣',
+                'multiplier' => 100,
+                'translations' => [
+                    'en' => 'Silver',
+                    'zh-TW' => '銀幣',
+                    'zh-CN' => '银币',
+                    'ja' => '銀貨',
+                    'ko' => '은화',
+                    'es' => 'Plata',
+                    'pt-BR' => 'Prata',
+                    'fr' => 'Argent',
+                    'de' => 'Silber',
+                    'ru' => 'Серебро',
+                    'id' => 'Perak',
+                ],
+            ],
+            [
+                'key' => 'copper',
+                'label' => '銅幣',
+                'multiplier' => 1,
+                'translations' => [
+                    'en' => 'Copper',
+                    'zh-TW' => '銅幣',
+                    'zh-CN' => '铜币',
+                    'ja' => '銅貨',
+                    'ko' => '동화',
+                    'es' => 'Cobre',
+                    'pt-BR' => 'Cobre',
+                    'fr' => 'Cuivre',
+                    'de' => 'Kupfer',
+                    'ru' => 'Медь',
+                    'id' => 'Tembaga',
+                ],
+            ],
+        ];
+
+        $currencyTranslations = [
+            'en' => 'Orion Standard Coinage',
+            'zh-TW' => '奧瑞恩標準幣制',
+            'zh-CN' => '奥瑞恩标准币制',
+            'ja' => 'オリオン標準通貨',
+            'ko' => '오리온 표준 화폐',
+            'es' => 'Moneda Estándar de Orión',
+            'pt-BR' => 'Moeda Padrão de Órion',
+            'fr' => "Monnaie Standard d'Orion",
+            'de' => 'Orion-Standardwährung',
+            'ru' => 'Стандартная монета Ориона',
+            'id' => 'Mata Uang Standar Orion',
+        ];
+
+        DB::table('currencies')->updateOrInsert(
+            ['id' => 'orion_standard'],
+            [
+                'world_id' => World::DEFAULT_WORLD_ID,
+                'code' => 'orion_standard',
+                'name' => '奧瑞恩標準幣制',
+                'base_unit_name' => 'copper',
+                'denominations' => json_encode($denominations, JSON_UNESCAPED_UNICODE),
+                'exchange_rate_to_base' => 1.000000,
+                'is_default' => true,
+                'is_active' => true,
+                'translations' => json_encode($currencyTranslations, JSON_UNESCAPED_UNICODE),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        );
+    }
+
+    private function seedMedievalItemTemplates(mixed $now): void
+    {
+        $templates = [
+            [
+                'id' => 'tpl_gold_bar',
+                'code' => 'gold_bar',
+                'category' => 'currency_item',
+                'canonical_name' => 'Gold Bar',
+                'translations' => [
+                    'en' => 'Gold Bar',
+                    'zh-TW' => '金塊',
+                    'zh-CN' => '金块',
+                    'ja' => '金の延べ棒',
+                    'ko' => '금괴',
+                    'es' => 'Lingote de oro',
+                    'pt-BR' => 'Barra de ouro',
+                    'fr' => "Lingot d'or",
+                    'de' => 'Goldbarren',
+                    'ru' => 'Золотой слиток',
+                    'id' => 'Batangan Emas',
+                ],
+                'description' => 'Stamped royal bullion valued at 1,000,000 copper coins; too valuable for tavern pocket change.',
+                'rarity_tier' => 3,
+                'is_stackable' => true,
+                'is_trackable' => true,
+                'base_value' => 1000000,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+            [
+                'id' => 'tpl_wooden_staff',
+                'code' => 'wooden_staff',
+                'category' => 'weapon',
+                'canonical_name' => 'Wooden Traveling Staff',
+                'translations' => [
+                    'en' => 'Wooden Traveling Staff',
+                    'zh-TW' => '木製旅杖',
+                    'zh-CN' => '木制旅杖',
+                    'ja' => '木製の旅杖',
+                    'ko' => '나무 여행 지팡이',
+                    'es' => 'Bastón de viaje de madera',
+                    'pt-BR' => 'Cajado de viagem de madeira',
+                    'fr' => 'Bâton de voyage en bois',
+                    'de' => 'Hölzerner Wanderstab',
+                    'ru' => 'Деревянный дорожный посох',
+                    'id' => 'Tongkat Kayu Perjalanan',
+                ],
+                'description' => 'A sturdy seasoned ash traveling staff suited for long roads.',
+                'rarity_tier' => 1,
+                'is_stackable' => false,
+                'is_trackable' => true,
+                'base_value' => 15,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+            [
+                'id' => 'tpl_linen_pack',
+                'code' => 'linen_pack',
+                'category' => 'armor',
+                'canonical_name' => 'Linen Satchel',
+                'translations' => [
+                    'en' => 'Linen Satchel',
+                    'zh-TW' => '麻布行囊',
+                    'zh-CN' => '麻布行囊',
+                    'ja' => '麻布の旅袋',
+                    'ko' => '삼베 배낭',
+                    'es' => 'Morral de lino',
+                    'pt-BR' => 'Bolsa de linho',
+                    'fr' => 'Besace en lin',
+                    'de' => 'Leinenbeutel',
+                    'ru' => 'Льняная сума',
+                    'id' => 'Tas Kain Linen',
+                ],
+                'description' => 'A simple woven linen satchel worn across the shoulder.',
+                'rarity_tier' => 1,
+                'is_stackable' => false,
+                'is_trackable' => true,
+                'base_value' => 12,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+            [
+                'id' => 'tpl_brass_lantern',
+                'code' => 'brass_lantern',
+                'category' => 'material',
+                'canonical_name' => 'Windproof Brass Lantern',
+                'translations' => [
+                    'en' => 'Windproof Brass Lantern',
+                    'zh-TW' => '防風銅提燈',
+                    'zh-CN' => '防风铜提灯',
+                    'ja' => '防風真鍮ランタン',
+                    'ko' => '방풍 황동 랜턴',
+                    'es' => 'Farol de latón cortavientos',
+                    'pt-BR' => 'Lanterna de latão à prova de vento',
+                    'fr' => 'Lanterne en laiton coupe-vent',
+                    'de' => 'Windfeste Messinglaterne',
+                    'ru' => 'Ветрозащитный латунный фонарь',
+                    'id' => 'Lentera Kuningan Tahan Angin',
+                ],
+                'description' => 'A hooded brass oil lantern built to endure coastal gusts.',
+                'rarity_tier' => 1,
+                'is_stackable' => false,
+                'is_trackable' => true,
+                'base_value' => 25,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+            [
+                'id' => 'tpl_rusted_hammer',
+                'code' => 'rusted_hammer',
+                'category' => 'weapon',
+                'canonical_name' => 'Slightly Rusted Iron Hammer',
+                'translations' => [
+                    'en' => 'Slightly Rusted Iron Hammer',
+                    'zh-TW' => '略微生鏽的鐵錘',
+                    'zh-CN' => '略微生锈的铁锤',
+                    'ja' => '少し錆びた鉄槌',
+                    'ko' => '약간 녹슨 철 망치',
+                    'es' => 'Martillo de hierro ligeramente oxidado',
+                    'pt-BR' => 'Martelo de ferro levemente enferrujado',
+                    'fr' => 'Marteau en fer légèrement rouillé',
+                    'de' => 'Leicht rostiger Eisenhammer',
+                    'ru' => 'Слегка ржавый железный молот',
+                    'id' => 'Palu Besi Sedikit Berkarat',
+                ],
+                'description' => 'A weathered iron utility hammer showing light surface rust.',
+                'rarity_tier' => 1,
+                'is_stackable' => false,
+                'is_trackable' => true,
+                'base_value' => 18,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+            [
+                'id' => 'tpl_emblem_cloak',
+                'code' => 'emblem_cloak',
+                'category' => 'armor',
+                'canonical_name' => 'Worn Emblem Cloak',
+                'translations' => [
+                    'en' => 'Worn Emblem Cloak',
+                    'zh-TW' => '刻有聖徽的舊斗篷',
+                    'zh-CN' => '刻有圣徽的旧斗篷',
+                    'ja' => '聖紋入りの古いマント',
+                    'ko' => '성휘가 새겨진 낡은 망토',
+                    'es' => 'Capa desgastada con emblema',
+                    'pt-BR' => 'Manto gasto com emblema',
+                    'fr' => 'Vieille cape à emblème',
+                    'de' => 'Abgetragener Wappenmantel',
+                    'ru' => 'Потёртый плащ с эмблемой',
+                    'id' => 'Jubah Lambang Usang',
+                ],
+                'description' => 'A travel-worn cloak bearing a faded stitched emblem near the clasp.',
+                'rarity_tier' => 1,
+                'is_stackable' => false,
+                'is_trackable' => true,
+                'base_value' => 30,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+            [
+                'id' => 'tpl_herb_pouch',
+                'code' => 'herb_pouch',
+                'category' => 'material',
+                'canonical_name' => 'Worn Herb Pouch',
+                'translations' => [
+                    'en' => 'Worn Herb Pouch',
+                    'zh-TW' => '舊草藥皮囊',
+                    'zh-CN' => '旧草药皮囊',
+                    'ja' => '古い薬草革袋',
+                    'ko' => '낡은 약초 가죽 주머니',
+                    'es' => 'Bolsa de cuero para hierbas',
+                    'pt-BR' => 'Bolsa de couro para ervas',
+                    'fr' => "Bourse en cuir d'herboriste",
+                    'de' => 'Abgenutzter Kräuterbeutel',
+                    'ru' => 'Поношенный кожаный мешочек для трав',
+                    'id' => 'Kantong Kulit Herbal Usang',
+                ],
+                'description' => 'A soft leather belt pouch scented with dried sage and yarrow.',
+                'rarity_tier' => 1,
+                'is_stackable' => false,
+                'is_trackable' => true,
+                'base_value' => 14,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+            [
+                'id' => 'tpl_rune_longsword',
+                'code' => 'rune_longsword',
+                'category' => 'weapon',
+                'canonical_name' => 'Faintly Glowing Rune Longsword',
+                'translations' => [
+                    'en' => 'Faintly Glowing Rune Longsword',
+                    'zh-TW' => '微光符文長劍',
+                    'zh-CN' => '微光符文长剑',
+                    'ja' => '淡く輝くルーンの長剣',
+                    'ko' => '희미하게 빛나는 룬 장검',
+                    'es' => 'Espada larga rúnica tenue',
+                    'pt-BR' => 'Espada longa rúnica tênue',
+                    'fr' => 'Épée longue runique',
+                    'de' => 'Schwach leuchtendes Runen-Langschwert',
+                    'ru' => 'Тускло сияющий рунный длинный меч',
+                    'id' => 'Pedang Panjang Rune Berpendar',
+                ],
+                'description' => 'A balanced steel longsword etched with faint protective runes.',
+                'rarity_tier' => 2,
+                'is_stackable' => false,
+                'is_trackable' => true,
+                'base_value' => 5000,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+            [
+                'id' => 'tpl_hot_stew',
+                'code' => 'hot_stew',
+                'category' => 'consumable',
+                'canonical_name' => 'Tavern Hot Meal & Stew',
+                'translations' => [
+                    'en' => 'Tavern Hot Meal & Stew',
+                    'zh-TW' => '酒館熱湯餐點',
+                    'zh-CN' => '酒馆热汤餐点',
+                    'ja' => '酒場の温かいシチュー定食',
+                    'ko' => '선술집 따뜻한 스튜 정식',
+                    'es' => 'Estofado caliente de la taberna',
+                    'pt-BR' => 'Ensopado quente da taverna',
+                    'fr' => 'Ragoût chaud de la taverne',
+                    'de' => 'Warmer Tavernen-Eintopf',
+                    'ru' => 'Горячее рагу таверны',
+                    'id' => 'Hidangan Sup Hangat Kedai',
+                ],
+                'description' => 'A hearty bowl of harbor stew with crusty hearth bread (canonical 10-copper meal anchor).',
+                'rarity_tier' => 1,
+                'is_stackable' => true,
+                'is_trackable' => false,
+                'base_value' => 10,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+            [
+                'id' => 'tpl_tavern_ale',
+                'code' => 'tavern_ale',
+                'category' => 'consumable',
+                'canonical_name' => 'Mug of Harbor Ale',
+                'translations' => [
+                    'en' => 'Mug of Harbor Ale',
+                    'zh-TW' => '港邊麥酒',
+                    'zh-CN' => '港边麦酒',
+                    'ja' => '港のエール',
+                    'ko' => '항구 에일 맥주',
+                    'es' => 'Jarra de cerveza del puerto',
+                    'pt-BR' => 'Caneca de cerveja do porto',
+                    'fr' => 'Chope de bière du port',
+                    'de' => 'Krug Hafen-Ale',
+                    'ru' => 'Кружка портового эля',
+                    'id' => 'Segelas Bir Pelabuhan',
+                ],
+                'description' => 'A foaming oak mug of amber coastal ale.',
+                'rarity_tier' => 1,
+                'is_stackable' => true,
+                'is_trackable' => false,
+                'base_value' => 4,
+                'value_currency_id' => 'orion_standard',
+                'base_stats' => [],
+            ],
+        ];
+
+        foreach ($templates as $tpl) {
+            DB::table('item_templates')->updateOrInsert(
+                ['world_id' => World::DEFAULT_WORLD_ID, 'code' => $tpl['code']],
+                [
+                    'id' => $tpl['id'],
+                    'world_id' => World::DEFAULT_WORLD_ID,
+                    'code' => $tpl['code'],
+                    'category' => $tpl['category'],
+                    'canonical_name' => $tpl['canonical_name'],
+                    'translations' => json_encode($tpl['translations'], JSON_UNESCAPED_UNICODE),
+                    'description' => $tpl['description'],
+                    'rarity_tier' => $tpl['rarity_tier'],
+                    'is_stackable' => $tpl['is_stackable'],
+                    'is_trackable' => $tpl['is_trackable'],
+                    'base_value' => $tpl['base_value'],
+                    'value_currency_id' => $tpl['value_currency_id'],
+                    'base_stats' => json_encode($tpl['base_stats'] === [] ? new \stdClass() : $tpl['base_stats'], JSON_UNESCAPED_UNICODE),
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ],
+            );
+        }
+    }
+
+    private function backfillCharactersAndDefaultNpcs(mixed $now): void
+    {
+        $templateByZh = [
+            '木製旅杖' => 'tpl_wooden_staff',
+            '麻布行囊' => 'tpl_linen_pack',
+            '防風銅提燈' => 'tpl_brass_lantern',
+            '略微生鏽的鐵錘' => 'tpl_rusted_hammer',
+            '刻有聖徽的舊斗篷' => 'tpl_emblem_cloak',
+            '舊草藥皮囊' => 'tpl_herb_pouch',
+        ];
+        $templates = DB::table('item_templates')
+            ->where('world_id', World::DEFAULT_WORLD_ID)
+            ->get()
+            ->keyBy('id');
+
+        if (Schema::hasTable('player_characters')) {
+            $chars = DB::table('player_characters')->get();
+            foreach ($chars as $char) {
+                $worldId = (string) ($char->world_id ?: World::DEFAULT_WORLD_ID);
+                if ($worldId !== World::DEFAULT_WORLD_ID) {
+                    continue;
+                }
+                $starTs = (int) ($char->current_star_timestamp ?? 0);
+
+                $hasWallet = DB::table('wallets')
+                    ->where('world_id', $worldId)
+                    ->where('owner_type', 'character')
+                    ->where('owner_id', $char->id)
+                    ->where('currency_id', 'orion_standard')
+                    ->exists();
+                if (! $hasWallet) {
+                    DB::table('wallets')->insert([
+                        'id' => strtoupper((string) Str::ulid()),
+                        'world_id' => $worldId,
+                        'owner_type' => 'character',
+                        'owner_id' => $char->id,
+                        'currency_id' => 'orion_standard',
+                        'balance' => 50,
+                        'updated_star_timestamp' => $starTs,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                }
+
+                $hasAnyInventory = DB::table('inventories')
+                    ->where('world_id', $worldId)
+                    ->where('owner_type', 'character')
+                    ->where('owner_id', $char->id)
+                    ->exists();
+
+                if (! $hasAnyInventory) {
+                    $vis = json_decode((string) ($char->visibility_profile ?? '{}'), true);
+                    $eqList = is_array($vis['visible_equipment'] ?? null) ? $vis['visible_equipment'] : [];
+                    foreach ($eqList as $entry) {
+                        $label = is_array($entry) ? trim((string) ($entry['value'] ?? '')) : trim((string) $entry);
+                        if ($label === '') {
+                            continue;
+                        }
+                        $tplId = $templateByZh[$label] ?? null;
+                        $tpl = $tplId !== null ? ($templates[$tplId] ?? null) : null;
+                        DB::table('inventories')->insert([
+                            'id' => strtoupper((string) Str::ulid()),
+                            'world_id' => $worldId,
+                            'owner_type' => 'character',
+                            'owner_id' => $char->id,
+                            'template_id' => $tpl?->id,
+                            'custom_name' => $tpl ? $tpl->canonical_name : $label,
+                            'original_name' => $label,
+                            'source_locale' => 'zh-TW',
+                            'translations' => $tpl ? $tpl->translations : json_encode(['zh-TW' => $label], JSON_UNESCAPED_UNICODE),
+                            'category' => $tpl ? $tpl->category : 'narrative',
+                            'quantity' => 1,
+                            'item_status' => 'equipped',
+                            'instance_stats' => json_encode(new \stdClass()),
+                            'acquired_star_timestamp' => $starTs,
+                            'updated_star_timestamp' => $starTs,
+                            'is_trackable' => $tpl ? (bool) $tpl->is_trackable : true,
+                            'condition_score' => 100,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]);
+                    }
+                }
+            }
+        }
+
+        // Seed default NPC wallets & inventories (strictly hidden from player UI)
+        $defaultNpcSeeds = [
+            'npc-innkeeper' => [
+                'balance' => 5000,
+                'items' => [
+                    ['tpl_id' => 'tpl_hot_stew', 'qty' => 10, 'status' => 'intact'],
+                    ['tpl_id' => 'tpl_tavern_ale', 'qty' => 15, 'status' => 'intact'],
+                ],
+            ],
+            'npc-knight' => [
+                'balance' => 1200,
+                'items' => [
+                    ['tpl_id' => 'tpl_rune_longsword', 'qty' => 1, 'status' => 'equipped'],
+                ],
+            ],
+        ];
+
+        foreach ($defaultNpcSeeds as $npcId => $seed) {
+            if (Schema::hasTable('npcs') && ! DB::table('npcs')->where('id', $npcId)->exists()) {
+                continue;
+            }
+            $hasWallet = DB::table('wallets')
+                ->where('world_id', World::DEFAULT_WORLD_ID)
+                ->where('owner_type', 'npc')
+                ->where('owner_id', $npcId)
+                ->where('currency_id', 'orion_standard')
+                ->exists();
+            if (! $hasWallet) {
+                DB::table('wallets')->insert([
+                    'id' => strtoupper((string) Str::ulid()),
+                    'world_id' => World::DEFAULT_WORLD_ID,
+                    'owner_type' => 'npc',
+                    'owner_id' => $npcId,
+                    'currency_id' => 'orion_standard',
+                    'balance' => $seed['balance'],
+                    'updated_star_timestamp' => 0,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+
+            $hasInv = DB::table('inventories')
+                ->where('world_id', World::DEFAULT_WORLD_ID)
+                ->where('owner_type', 'npc')
+                ->where('owner_id', $npcId)
+                ->exists();
+            if (! $hasInv) {
+                foreach ($seed['items'] as $itemSpec) {
+                    $tpl = $templates[$itemSpec['tpl_id']] ?? null;
+                    if (! $tpl) {
+                        continue;
+                    }
+                    DB::table('inventories')->insert([
+                        'id' => strtoupper((string) Str::ulid()),
+                        'world_id' => World::DEFAULT_WORLD_ID,
+                        'owner_type' => 'npc',
+                        'owner_id' => $npcId,
+                        'template_id' => $tpl->id,
+                        'custom_name' => $tpl->canonical_name,
+                        'original_name' => $tpl->canonical_name,
+                        'source_locale' => 'en',
+                        'translations' => $tpl->translations,
+                        'category' => $tpl->category,
+                        'quantity' => $itemSpec['qty'],
+                        'item_status' => $itemSpec['status'],
+                        'instance_stats' => json_encode(new \stdClass()),
+                        'acquired_star_timestamp' => 0,
+                        'updated_star_timestamp' => 0,
+                        'is_trackable' => (bool) $tpl->is_trackable,
+                        'condition_score' => 100,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                }
+            }
+        }
+    }
+}
