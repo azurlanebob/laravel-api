@@ -18,6 +18,7 @@ final class NpcAvatar extends Model
 
     protected $fillable = [
         'id',
+        'world_id',
         'npc_id',
         'effective_star_time',
         'effective_star_timestamp',

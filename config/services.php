@@ -43,4 +43,8 @@ return [
         'public_url' => env('CLOUDFLARE_R2_PUBLIC_URL', 'https://cdn.azurlane.uk'),
     ],
 
+    'internal' => [
+        'token' => env('INTERNAL_API_TOKEN', ''),
+    ],
+
 ];

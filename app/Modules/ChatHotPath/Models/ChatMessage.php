@@ -20,6 +20,7 @@ final class ChatMessage extends Model
 
     protected $fillable = [
         'id',
+        'world_id',
         'room_id',
         'sender_type',
         'sender_id',

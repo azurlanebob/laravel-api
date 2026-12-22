@@ -204,14 +204,60 @@ final class StarCalendar
     }
 
     /**
+     * Format canonical Star Calendar year without ever exposing negative signs (§8.2).
+     */
+    public static function formatCanonicalYear(int $year, string $eraLabel = '星歷'): string
+    {
+        if ($year > 0) {
+            return sprintf('%s %d 年', $eraLabel, $year);
+        }
+        if ($year === 0) {
+            return sprintf('%s元年', $eraLabel);
+        }
+
+        return sprintf('%s前 %d 年', $eraLabel, abs($year));
+    }
+
+    /**
+     * Format local kingdom/faction era year without ever exposing negative signs or offset (§8.2).
+     */
+    public static function formatLocalYear(int $starYear, int $yearOffset, string $eraLabel): string
+    {
+        $localYear = $starYear + $yearOffset;
+        if ($localYear > 0) {
+            return sprintf('%s %d 年', $eraLabel, $localYear);
+        }
+
+        $baseName = self::stripEraSuffix($eraLabel);
+        if ($localYear === 0) {
+            return sprintf('%s建國元年', $baseName);
+        }
+
+        return sprintf('%s建國前 %d 年', $baseName, abs($localYear));
+    }
+
+    private static function stripEraSuffix(string $eraLabel): string
+    {
+        $trimmed = trim($eraLabel);
+        foreach (['曆', '歷'] as $suffix) {
+            if (str_ends_with($trimmed, $suffix) && mb_strlen($trimmed) > 1) {
+                return mb_substr($trimmed, 0, mb_strlen($trimmed) - 1);
+            }
+        }
+
+        return $trimmed;
+    }
+
+    /**
      * @param  array{year: int, month: int, day: int, hour: int, minute: int}  $starTime
      */
-    public static function formatDisplay(array $starTime, ?int $yearOffset = null, ?string $eraLabel = null): string
+    public static function formatDisplay(array $starTime, ?int $yearOffset = null, ?string $eraLabel = null, string $canonicalEraLabel = '星歷'): string
     {
         $season = self::seasonForMonth($starTime['month']);
+        $yearText = self::formatCanonicalYear((int) $starTime['year'], $canonicalEraLabel);
         $base = sprintf(
-            '星歷 %d 年 %d 月 %d 日 %02d:%02d（%s）',
-            $starTime['year'],
+            '%s %d 月 %d 日 %02d:%02d（%s）',
+            $yearText,
             $starTime['month'],
             $starTime['day'],
             $starTime['hour'],
@@ -220,8 +266,7 @@ final class StarCalendar
         );
 
         if ($yearOffset !== null && $eraLabel !== null && $yearOffset !== 0) {
-            $localYear = $starTime['year'] + $yearOffset;
-            return sprintf('%s · %s %d 年', $base, $eraLabel, $localYear);
+            return sprintf('%s · %s', $base, self::formatLocalYear((int) $starTime['year'], $yearOffset, $eraLabel));
         }
 
         return $base;

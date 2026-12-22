@@ -1,0 +1,431 @@
+{
+  "id": "world_medieval",
+  "name": "Storing（中世紀劍與魔法）",
+  "display_name": "Storing",
+  "slug": "storing",
+  "genre": "medieval_fantasy",
+  "description": "以「講故事」為核心的中世紀劍與魔法多 NPC 動態敘事世界。",
+  "is_active": true,
+  "default_locale": "en",
+  "localization_tone_prompt": "for the medieval sword-and-magic RPG \"Storing\". Preserve character tone, fantasy terminology, proper nouns, and punctuation naturally.",
+  "default_actor_label": "無名旅人",
+  "default_actor_label_en": "Nameless Traveler",
+  "default_origin_label": "旅人",
+  "default_origin_label_en": "Traveler",
+  "default_room_id": "tavern-1",
+  "genre_rules": {
+    "world_prompt": "中世紀劍與魔法奇幻世界「Storing」：劍術、符文與自然魔法共存，冒險者與各族旅人在王國、林野與酒館之間書寫故事。",
+    "narrator_style": "簡潔優美、富畫面感的奇幻小說旁白",
+    "forbidden_concepts": [
+      "機器人", "機械人", "賽博", "手機", "電腦", "駭客", "外星人", "太空船", "宇宙飛船",
+      "雷射槍", "衝鋒槍", "手槍", "汽車", "飛機", "電視", "網路", "程式",
+      "robot", "cyborg", "smartphone", "computer", "spaceship", "laser gun", "alien"
+    ],
+    "non_location_nouns": [
+      "櫃台", "櫃檯", "吧台", "吧檯", "座位", "桌子", "餐桌", "窗", "門", "角落", "壁爐", "樓梯", "二樓"
+    ],
+    "causality_intervention_style": "突降傾盆大雨澆熄火把、巡邏衛兵及時制止、木頭受潮點不著等完全沉浸且無法反抗的世界規則自然阻擋",
+    "scene_clues": [
+      "吟遊詩人", "鐵匠", "商人", "守衛", "衛兵", "法師", "牧師", "盜賊",
+      "女精靈", "男精靈", "精靈", "矮人", "獸人", "龍裔", "星詠混血",
+      "blacksmith", "bard", "elf", "dwarf", "orc", "dragonborn", "bartender", "merchant", "guard"
+    ],
+    "known_locations": [
+      {"kw": "迷霧森林", "loc": "迷霧森林"},
+      {"kw": "迷霧精靈林", "loc": "迷霧精靈林"},
+      {"kw": "精靈林", "loc": "迷霧精靈林"},
+      {"kw": "魔法塔", "loc": "王都魔法塔"},
+      {"kw": "港邊酒館", "loc": "港邊酒館"},
+      {"kw": "新農場", "loc": "新農場"},
+      {"kw": "鐵匠鋪", "loc": "鐵匠鋪"}
+    ],
+    "role_aliases": [
+      {"kw": "female elf", "role": "女精靈", "race": "精靈"},
+      {"kw": "male elf", "role": "男精靈", "race": "精靈"},
+      {"kw": "女精靈", "role": "女精靈", "race": "精靈"},
+      {"kw": "男精靈", "role": "男精靈", "race": "精靈"},
+      {"kw": "半精靈", "role": "半精靈", "race": "半精靈"},
+      {"kw": "elf", "role": "精靈", "race": "精靈"},
+      {"kw": "精靈", "role": "精靈", "race": "精靈"},
+      {"kw": "dwarf", "role": "矮人", "race": "矮人"},
+      {"kw": "矮人", "role": "矮人", "race": "矮人"},
+      {"kw": "orc", "role": "獸人", "race": "獸人"},
+      {"kw": "獸人", "role": "獸人", "race": "獸人"},
+      {"kw": "dragonborn", "role": "龍裔", "race": "龍裔"},
+      {"kw": "龍裔", "role": "龍裔", "race": "龍裔"},
+      {"kw": "starborn", "role": "星詠混血", "race": "星詠混血"},
+      {"kw": "星詠混血", "role": "星詠混血", "race": "星詠混血"},
+      {"kw": "bard", "role": "吟遊詩人", "race": "人類"},
+      {"kw": "吟遊詩人", "role": "吟遊詩人", "race": "人類"},
+      {"kw": "blacksmith", "role": "鐵匠", "race": "人類"},
+      {"kw": "鐵匠", "role": "鐵匠", "race": "人類"},
+      {"kw": "merchant", "role": "商人", "race": "人類"},
+      {"kw": "商人", "role": "商人", "race": "人類"},
+      {"kw": "guard", "role": "守衛", "race": "人類"},
+      {"kw": "守衛", "role": "守衛", "race": "人類"},
+      {"kw": "stranger", "role": "神秘旅人", "race": "人類"},
+      {"kw": "innkeeper", "role": "酒館掌櫃", "race": "人類"},
+      {"kw": "老闆娘", "role": "酒館掌櫃", "race": "人類"},
+      {"kw": "女将", "role": "酒館掌櫃", "race": "人類"},
+      {"kw": "swordsman", "role": "符文劍士", "race": "半精靈"},
+      {"kw": "knight", "role": "符文劍士", "race": "半精靈"},
+      {"kw": "劍士", "role": "符文劍士", "race": "半精靈"}
+    ],
+    "default_scene": {
+      "location": "港邊酒館",
+      "weather": "晴朗微風",
+      "time_of_day": "黃昏",
+      "atmosphere": "溫暖熱鬧",
+      "region_id": "region-port",
+      "region_name": "港邊王領",
+      "calendar_id": "orion"
+    },
+    "default_npcs": [
+      {
+        "id": "npc-innkeeper",
+        "name": "老闆娘・艾琳",
+        "race": "人類",
+        "rpg_class": "酒館掌櫃",
+        "avatar_url": "https://cdn.azurlane.uk/npcs/npc-innkeeper/0_initial.jpg",
+        "persona_prompt": "熱情爽朗的港邊酒館老闆娘，總會關心旅人冷暖並提供熱湯。",
+        "speaking_style": "親切自然、偶爾帶點打趣",
+        "life_goal": "把星錨酒館經營成港邊最溫暖的旅人避風港，收集各地冒險故事與食譜",
+        "mobility": "anchored",
+        "home_location": "港邊酒館",
+        "appearance_summary": "繫著亞麻圍裙、神色溫暖幹練的酒館女主人",
+        "appearance_seed_prompt": "realistic medieval photograph portrait of a warm-hearted human female tavern innkeeper in her thirties, chestnut hair tied back, warm amber eyes, linen apron over practical medieval dress, soft candlelight",
+        "visual_seed": 101101,
+        "mood": "熱情",
+        "personality_profile": {
+          "courage": 55,
+          "suspicion": 40,
+          "proactivity": 75,
+          "altruism": 85,
+          "extroversion": 90,
+          "directness": 65,
+          "suspicion_level": 40,
+          "warmth": 90,
+          "curiosity": 75,
+          "traits": ["世故圓融", "熱情好客", "愛聽故事"]
+        }
+      },
+      {
+        "id": "npc-knight",
+        "name": "流浪劍士・雷恩",
+        "race": "半精靈",
+        "rpg_class": "符文劍士",
+        "avatar_url": "https://cdn.azurlane.uk/npcs/npc-knight/0_initial.jpg",
+        "persona_prompt": "冷靜敏銳的流浪劍士，話不多但觀察力極強，對天氣與異象格外警覺。",
+        "speaking_style": "簡短沉穩、略帶防備",
+        "life_goal": "追尋失落的符文劍術傳承並守護無辜旅人免受暗影侵擾",
+        "mobility": "companion",
+        "home_location": "港邊酒館",
+        "appearance_summary": "身披深藍旅袍、腰佩微光符文長劍的半精靈劍士",
+        "appearance_seed_prompt": "realistic medieval photograph portrait of a stoic half-elf male wandering swordsman, softly pointed ears, dark tousled hair, sharp grey eyes, deep blue wool traveling cloak over worn leather armor, rune-etched longsword hilt visible",
+        "visual_seed": 202202,
+        "mood": "警覺",
+        "personality_profile": {
+          "courage": 85,
+          "suspicion": 85,
+          "proactivity": 60,
+          "altruism": 70,
+          "extroversion": 35,
+          "directness": 75,
+          "suspicion_level": 85,
+          "warmth": 35,
+          "curiosity": 55,
+          "traits": ["高度戒備", "觀察入微", "重諾守信"]
+        }
+      }
+    ]
+  },
+  "calendar_config": {
+    "canonical_id": "star",
+    "canonical_name": "星歷",
+    "canonical_era_label": "星歷",
+    "canonical_era_en": "Star Calendar",
+    "months_per_year": 12,
+    "days_per_month": 30,
+    "default_start_time": {
+      "year": 1100,
+      "month": 1,
+      "day": 1,
+      "hour": 18,
+      "minute": 30
+    },
+    "seasons": [
+      {"months": [3, 4, 5], "label": "春", "label_en": "Spring"},
+      {"months": [6, 7, 8], "label": "夏", "label_en": "Summer"},
+      {"months": [9, 10, 11], "label": "秋", "label_en": "Autumn"},
+      {"months": [12, 1, 2], "label": "冬", "label_en": "Winter"}
+    ],
+    "eras": [
+      {
+        "id": "star",
+        "name": "星歷",
+        "era_label": "星歷",
+        "year_offset": 0,
+        "is_canonical": true,
+        "translations": {"en": "Star Calendar", "zh-TW": "星歷", "zh-CN": "星历", "ja": "星歴"}
+      },
+      {
+        "id": "orion",
+        "name": "奧瑞恩王國曆",
+        "era_label": "奧瑞恩曆",
+        "year_offset": -1000,
+        "is_canonical": false,
+        "translations": {"en": "Orion Kingdom Calendar", "zh-TW": "奧瑞恩王國曆", "zh-CN": "奥瑞恩王国历", "ja": "オリオン王国歴"}
+      }
+    ]
+  },
+  "races": [
+    {
+      "key": "human",
+      "label": "人類",
+      "translations": {"en": "Human", "zh-TW": "人類", "zh-CN": "人类", "ja": "人間", "ko": "인간"},
+      "public_description": "五官與身形貼近常人，黑髮或栗棕髮與深色雙瞳為主，無異族特徵。",
+      "visual_traits": "五官與身形貼近常人，黑髮或栗棕髮與深色雙瞳為主",
+      "visual_prompt_en": "human"
+    },
+    {
+      "key": "elf",
+      "label": "精靈",
+      "translations": {"en": "Elf", "zh-TW": "精靈", "zh-CN": "精灵", "ja": "エルフ", "ko": "엘프"},
+      "public_description": "修長尖耳、清冽勻稱輪廓，髮色多偏向銀白、亞麻金或翠綠，舉止輕盈從容。",
+      "visual_traits": "修長尖耳、清冽勻稱輪廓，髮色偏銀白、亞麻金或翠綠",
+      "visual_prompt_en": "elf with slender pointed ears"
+    },
+    {
+      "key": "half_elf",
+      "label": "半精靈",
+      "translations": {"en": "Half-Elf", "zh-TW": "半精靈", "zh-CN": "半精灵", "ja": "ハーフエルフ", "ko": "하프엘프"},
+      "public_description": "耳尖略呈微弧尖形、輪廓柔和立體，兼具精靈靈氣與人類親和感。",
+      "visual_traits": "耳尖略呈微弧尖形，兼具精靈靈氣與人類親和感",
+      "visual_prompt_en": "half-elf with softly pointed ears"
+    },
+    {
+      "key": "dwarf",
+      "label": "矮人",
+      "translations": {"en": "Dwarf", "zh-TW": "矮人", "zh-CN": "矮人", "ja": "ドワーフ", "ko": "드워프"},
+      "public_description": "身形結實敦厚、肩背寬闊，多蓄濃密絡腮鬍或編辮，雙手佈滿鍛打痕跡。",
+      "visual_traits": "身形結實敦厚、肩背寬闊，多蓄絡腮鬍或厚實編辮",
+      "visual_prompt_en": "stocky broad-shouldered dwarf"
+    },
+    {
+      "key": "orc",
+      "label": "獸人",
+      "translations": {"en": "Orc", "zh-TW": "獸人", "zh-CN": "兽人", "ja": "オーク", "ko": "오크"},
+      "public_description": "體格高大健壯，下顎微露犬齒、膚色偏灰綠或古銅，眉骨與肩線粗獷剛硬。",
+      "visual_traits": "體格高大健壯，下顎微露犬齒、膚色偏灰綠或古銅",
+      "visual_prompt_en": "muscular orc with subtle lower tusks and olive-bronze skin"
+    },
+    {
+      "key": "dragonborn",
+      "label": "龍裔",
+      "translations": {"en": "Dragonborn", "zh-TW": "龍裔", "zh-CN": "龙裔", "ja": "ドラゴンボーン", "ko": "드래곤본"},
+      "public_description": "臉頰、頸側或手背覆有細緻龍鱗紋理，瞳孔為金色或琥珀色豎瞳，神態沉穩威嚴。",
+      "visual_traits": "臉頰、頸側或手背覆有細緻龍鱗紋理，金色或琥珀色豎瞳",
+      "visual_prompt_en": "dragonborn with fine facial scales and amber slit eyes"
+    },
+    {
+      "key": "star_cantor_kin",
+      "label": "星詠混血",
+      "translations": {"en": "Star-Cantor Kin", "zh-TW": "星詠混血", "zh-CN": "星咏混血", "ja": "星詠混血", "ko": "성영 혼혈"},
+      "public_description": "瞳孔深處隱約流轉星塵般的銀藍或紫金微光，髮絲偶夾一縷銀白，眉心或鎖骨常帶有淡微星紋印記；對星象與魔力波動格外敏銳，整體輪廓仍接近常人，若刻意遮掩亦能低調融入人群。",
+      "visual_traits": "瞳孔深處隱約流轉星塵般的銀藍或紫金微光，髮絲偶夾銀白，眉心或鎖骨常有淡微星紋印記；整體輪廓仍接近常人",
+      "visual_prompt_en": "humanoid with subtle stardust shimmer in the eyes and faint brow mark"
+    }
+  ],
+  "occupation_baselines": {
+    "innkeeper": {
+      "key": "innkeeper",
+      "label": "酒館掌櫃",
+      "translations": {"en": "Tavern Innkeeper", "zh-TW": "酒館掌櫃", "zh-CN": "酒馆掌柜", "ja": "酒場の女将"},
+      "dimensions": {
+        "courage": [35, 65],
+        "suspicion": [30, 60],
+        "proactivity": [55, 85],
+        "altruism": [55, 90],
+        "extroversion": [65, 95],
+        "directness": [45, 80]
+      }
+    },
+    "swordsman": {
+      "key": "swordsman",
+      "label": "符文劍士",
+      "translations": {"en": "Wandering Swordsman", "zh-TW": "符文劍士", "zh-CN": "符文剑士", "ja": "ルーン剣士"},
+      "dimensions": {
+        "courage": [65, 95],
+        "suspicion": [55, 85],
+        "proactivity": [50, 80],
+        "altruism": [45, 80],
+        "extroversion": [25, 60],
+        "directness": [55, 85]
+      }
+    },
+    "blacksmith": {
+      "key": "blacksmith",
+      "label": "鐵匠",
+      "translations": {"en": "Blacksmith", "zh-TW": "鐵匠", "zh-CN": "铁匠", "ja": "鍛冶屋"},
+      "dimensions": {
+        "courage": [55, 85],
+        "suspicion": [35, 65],
+        "proactivity": [45, 75],
+        "altruism": [45, 75],
+        "extroversion": [35, 65],
+        "directness": [65, 95]
+      }
+    },
+    "bard": {
+      "key": "bard",
+      "label": "吟遊詩人",
+      "translations": {"en": "Bard", "zh-TW": "吟遊詩人", "zh-CN": "吟游诗人", "ja": "吟遊詩人"},
+      "dimensions": {
+        "courage": [40, 70],
+        "suspicion": [25, 55],
+        "proactivity": [65, 95],
+        "altruism": [45, 80],
+        "extroversion": [75, 100],
+        "directness": [35, 75]
+      }
+    },
+    "merchant": {
+      "key": "merchant",
+      "label": "商人",
+      "translations": {"en": "Merchant", "zh-TW": "商人", "zh-CN": "商人", "ja": "商人"},
+      "dimensions": {
+        "courage": [25, 55],
+        "suspicion": [55, 85],
+        "proactivity": [55, 85],
+        "altruism": [25, 60],
+        "extroversion": [60, 90],
+        "directness": [20, 55]
+      }
+    },
+    "guard": {
+      "key": "guard",
+      "label": "守衛",
+      "translations": {"en": "Town Guard", "zh-TW": "守衛", "zh-CN": "守卫", "ja": "衛兵"},
+      "dimensions": {
+        "courage": [60, 90],
+        "suspicion": [65, 95],
+        "proactivity": [50, 80],
+        "altruism": [45, 80],
+        "extroversion": [35, 65],
+        "directness": [60, 90]
+      }
+    },
+    "traveler": {
+      "key": "traveler",
+      "label": "旅人",
+      "translations": {"en": "Traveler", "zh-TW": "旅人", "zh-CN": "旅人", "ja": "旅人"},
+      "dimensions": {
+        "courage": [40, 75],
+        "suspicion": [35, 70],
+        "proactivity": [45, 75],
+        "altruism": [40, 75],
+        "extroversion": [40, 75],
+        "directness": [40, 75]
+      }
+    }
+  },
+  "starting_character_policy": {
+    "allow_unlimited_starting_wealth": true,
+    "max_starting_equipment_tier": 1,
+    "max_starting_traits": 2,
+    "default_age": 20,
+    "default_appearance_template": "ordinary",
+    "default_appearance_notes": "一般長相",
+    "appearance_templates": [
+      {"key": "ordinary", "label": "一般長相", "translations": {"en": "Ordinary Appearance", "zh-TW": "一般長相"}},
+      {"key": "travel_worn", "label": "風塵僕僕的旅裝，神色平靜", "translations": {"en": "Travel-worn attire, calm expression", "zh-TW": "風塵僕僕的旅裝，神色平靜"}},
+      {"key": "noble_refined", "label": "衣著整潔考究、舉止帶著微光般的貴氣", "translations": {"en": "Refined noble attire and poise", "zh-TW": "衣著整潔考究、舉止帶著微光般的貴氣"}},
+      {"key": "mysterious_hooded", "label": "身披深色兜帽斗篷，神態低調難測", "translations": {"en": "Dark hooded cloak, guarded demeanor", "zh-TW": "身披深色兜帽斗篷，神態低調難測"}},
+      {"key": "rugged_mercenary", "label": "眉宇間帶著歷練風霜的粗獷輪廓", "translations": {"en": "Weathered mercenary features", "zh-TW": "眉宇間帶著歷練風霜的粗獷輪廓"}},
+      {"key": "traveler", "label": "風塵僕僕的旅裝，神色平靜", "translations": {"en": "Weathered traveler", "zh-TW": "風塵僕僕的旅裝，神色平靜"}},
+      {"key": "rugged", "label": "神色沉穩、略帶風霜的冒險者氣息", "translations": {"en": "Steady weathered adventurer", "zh-TW": "神色沉穩、略帶風霜的冒險者氣息"}},
+      {"key": "elegant", "label": "衣著整潔得體，舉止從容", "translations": {"en": "Neat and composed appearance", "zh-TW": "衣著整潔得體，舉止從容"}}
+    ],
+    "genders": [
+      {"key": "unspecified", "label": "未指定", "translations": {"en": "Unspecified", "zh-TW": "未指定"}},
+      {"key": "male", "label": "男性", "translations": {"en": "Male", "zh-TW": "男性"}},
+      {"key": "female", "label": "女性", "translations": {"en": "Female", "zh-TW": "女性"}},
+      {"key": "neutral", "label": "中性", "translations": {"en": "Neutral", "zh-TW": "中性"}}
+    ],
+    "body_types": [
+      {"key": "average", "label": "一般體型", "translations": {"en": "Average Build", "zh-TW": "一般體型"}},
+      {"key": "slim", "label": "纖細", "translations": {"en": "Slim", "zh-TW": "纖細"}},
+      {"key": "well_proportioned", "label": "勻稱", "translations": {"en": "Well-proportioned", "zh-TW": "勻稱"}},
+      {"key": "tall_sturdy", "label": "高大結實", "translations": {"en": "Tall & Sturdy", "zh-TW": "高大結實"}},
+      {"key": "petite_agile", "label": "嬌小靈巧", "translations": {"en": "Petite & Agile", "zh-TW": "嬌小靈巧"}},
+      {"key": "muscular", "label": "壯碩", "translations": {"en": "Muscular", "zh-TW": "壯碩"}},
+      {"key": "slender", "label": "修長", "translations": {"en": "Slender", "zh-TW": "修長"}}
+    ],
+    "visible_equipment_whitelist": [
+      {"key": "wooden_staff", "label": "木製旅杖", "tier": 1, "translations": {"en": "Wooden Traveling Staff", "zh-TW": "木製旅杖"}},
+      {"key": "linen_pack", "label": "麻布行囊", "tier": 1, "translations": {"en": "Linen Satchel", "zh-TW": "麻布行囊"}},
+      {"key": "brass_lantern", "label": "防風銅提燈", "tier": 1, "translations": {"en": "Windproof Brass Lantern", "zh-TW": "防風銅提燈"}},
+      {"key": "rusted_hammer", "label": "略微生鏽的鐵錘", "tier": 1, "translations": {"en": "Slightly Rusted Iron Hammer", "zh-TW": "略微生鏽的鐵錘"}},
+      {"key": "emblem_cloak", "label": "刻有聖徽的舊斗篷", "tier": 1, "translations": {"en": "Worn Emblem Cloak", "zh-TW": "刻有聖徽的舊斗篷"}},
+      {"key": "herb_pouch", "label": "舊草藥皮囊", "tier": 1, "translations": {"en": "Worn Herb Pouch", "zh-TW": "舊草藥皮囊"}}
+    ]
+  },
+  "visual_pipeline": {
+    "workflow_template": "realistic_medieval_photography_sdxl",
+    "style_label": "Realistic Medieval Photography",
+    "base_positive": "realistic medieval photography portrait, raw candid 35mm film photograph, natural ambient lighting, upper body portrait, authentic historical medieval fabric and leather textures, sharp focus on eyes, realistic skin texture, no text, no watermark",
+    "base_negative": "anime, cartoon, 3d render, oil painting, painterly, illustration, digital art, blurry, distorted anatomy, modern clothing, watermark, text, signature, camera, lens, DSLR",
+    "portrait_prefix_en": "realistic medieval photograph portrait of a",
+    "default_fallback_subject_en": "realistic medieval photograph portrait of a traveler",
+    "default_attire_en": "practical medieval traveler attire, natural expression",
+    "appearance_trait_keywords": [
+      {"kw": "銀髮", "en": "silver hair"},
+      {"kw": "白髮", "en": "white hair"},
+      {"kw": "金髮", "en": "golden blonde hair"},
+      {"kw": "黑髮", "en": "dark black hair"},
+      {"kw": "紅髮", "en": "crimson hair"},
+      {"kw": "綠髮", "en": "emerald hair"},
+      {"kw": "栗", "en": "chestnut hair"},
+      {"kw": "長髮", "en": "long hair"},
+      {"kw": "短髮", "en": "short hair"},
+      {"kw": "獨眼", "en": "eyepatch over one eye"},
+      {"kw": "傷疤", "en": "visible facial scar"},
+      {"kw": "刀疤", "en": "visible cheek scar"},
+      {"kw": "鬍", "en": "full beard"},
+      {"kw": "草帽", "en": "woven straw hat"},
+      {"kw": "斗篷", "en": "hooded cloak"},
+      {"kw": "圍裙", "en": "linen apron"},
+      {"kw": "粗布", "en": "simple linen tunic"},
+      {"kw": "皮甲", "en": "worn leather armor"},
+      {"kw": "長袍", "en": "traveling robes"},
+      {"kw": "年輕", "en": "youthful appearance"},
+      {"kw": "年邁", "en": "weathered elder features"},
+      {"kw": "清冷", "en": "calm composed expression"},
+      {"kw": "溫暖", "en": "warm welcoming expression"}
+    ],
+    "avatar_change_clues": [
+      "換上", "換成", "穿上", "脫下", "披上", "拔出", "抽出", "拿起", "改拿", "改用", "手握", "握著",
+      "背著", "背上", "戴上", "摘下", "卸下", "遞給", "交給", "收下", "接過",
+      "長劍", "短劍", "鐵盾", "盾牌", "法杖", "長弓", "戰錘", "盔甲", "鎧甲", "斗篷", "長袍", "圍裙", "帽子", "草帽",
+      "傷疤", "刀疤", "疤痕", "受傷", "流血", "劃傷", "繃帶", "斷臂", "眼罩",
+      "equip", "equipped", "wield", "wielding", "put on", "changed into", "took off",
+      "longsword", "sword", "shield", "staff", "bow", "armor", "cloak", "robe", "scar", "bandage", "eyepatch"
+    ],
+    "avatar_change_deltas": [
+      {"kw": "鐵盾", "en": "carrying a weathered iron shield", "reason": "equipment_changed"},
+      {"kw": "盾牌", "en": "carrying a sturdy shield", "reason": "equipment_changed"},
+      {"kw": "shield", "en": "carrying a sturdy iron shield", "reason": "equipment_changed"},
+      {"kw": "長劍", "en": "holding a steel longsword", "reason": "equipment_changed"},
+      {"kw": "longsword", "en": "holding a steel longsword", "reason": "equipment_changed"},
+      {"kw": "法杖", "en": "holding a carved wooden staff", "reason": "equipment_changed"},
+      {"kw": "斗篷", "en": "wearing a heavy traveling cloak", "reason": "equipment_changed"},
+      {"kw": "cloak", "en": "wearing a heavy traveling cloak", "reason": "equipment_changed"},
+      {"kw": "鎧甲", "en": "wearing steel plate armor", "reason": "equipment_changed"},
+      {"kw": "盔甲", "en": "wearing iron armor", "reason": "equipment_changed"},
+      {"kw": "傷疤", "en": "with a fresh visible facial scar", "reason": "appearance_changed"},
+      {"kw": "刀疤", "en": "with a fresh cheek scar", "reason": "appearance_changed"},
+      {"kw": "繃帶", "en": "with a linen bandage wrapped across the brow", "reason": "appearance_changed"},
+      {"kw": "scar", "en": "with a fresh visible facial scar", "reason": "appearance_changed"}
+    ]
+  }
+}
