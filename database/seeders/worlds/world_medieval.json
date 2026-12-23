@@ -546,7 +546,7 @@
   "visual_pipeline": {
     "workflow_template": "realistic_medieval_photography_sdxl",
     "style_label": "Realistic Medieval Photography",
-    "base_positive": "realistic medieval photography portrait, raw candid 35mm film photograph, natural ambient lighting, upper body portrait, authentic historical medieval fabric and leather textures, sharp focus on eyes, realistic skin texture, no text, no watermark",
+    "base_positive": "realistic medieval photography portrait, raw candid 35mm film photograph, natural ambient lighting, upper body portrait, authentic natural materials and textures, sharp focus on eyes, realistic skin texture, no text, no watermark",
     "base_negative": "anime, cartoon, 3d render, oil painting, painterly, illustration, digital art, blurry, distorted anatomy, modern clothing, watermark, text, signature, camera, lens, DSLR",
     "portrait_prefix_en": "realistic medieval photograph portrait of a",
     "default_fallback_subject_en": "realistic medieval photograph portrait of a traveler",
