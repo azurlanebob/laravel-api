@@ -76,7 +76,21 @@
       {"kw": "盜賊", "role": "盜賊", "race": "人類"},
       {"kw": "小偷", "role": "盜賊", "race": "人類"},
       {"kw": "scavenger", "role": "拾荒者", "race": "人類"},
-      {"kw": "拾荒者", "role": "拾荒者", "race": "人類"}
+      {"kw": "拾荒者", "role": "拾荒者", "race": "人類"},
+      {"kw": "小白狗", "role": "小白狗", "race": "狗"},
+      {"kw": "白狗", "role": "白狗", "race": "狗"},
+      {"kw": "獵犬", "role": "獵犬", "race": "狗"},
+      {"kw": "dog", "role": "狗", "race": "狗"},
+      {"kw": "hound", "role": "獵犬", "race": "狗"},
+      {"kw": "狗", "role": "狗", "race": "狗"},
+      {"kw": "戰馬", "role": "戰馬", "race": "馬"},
+      {"kw": "馬匹", "role": "馬匹", "race": "馬"},
+      {"kw": "horse", "role": "馬", "race": "馬"},
+      {"kw": "馬", "role": "馬", "race": "馬"},
+      {"kw": "野狼", "role": "野狼", "race": "野獸"},
+      {"kw": "wolf", "role": "野狼", "race": "野獸"},
+      {"kw": "beast", "role": "野獸", "race": "野獸"},
+      {"kw": "野獸", "role": "野獸", "race": "野獸"}
     ],
     "weather_catalog": [
       {"key": "clear_breeze", "label": "晴朗微風", "category": "clear", "degradation_multiplier": 1.0, "min_duration_minutes": 120, "max_duration_minutes": 720, "default_duration_minutes": 360, "translations": {"en": "Clear & Breezy", "zh-TW": "晴朗微風", "zh-CN": "晴朗微风", "ja": "晴れ・微風", "ko": "맑고 산들바람", "es": "Despejado y con brisa", "pt-BR": "Limpo e com brisa", "fr": "Clair et venteux", "de": "Klar und leicht windig", "ru": "Ясно и лёгкий ветер", "id": "Cerah Berangin"}},
@@ -105,7 +119,21 @@
     "default_npcs": [
       {
         "id": "npc-innkeeper",
+        "canonical_name": "Innkeeper · Irene",
         "name": "老闆娘・艾琳",
+        "translations": {
+          "en": "Innkeeper · Irene",
+          "zh-TW": "老闆娘・艾琳",
+          "zh-CN": "老板娘・艾琳",
+          "ja": "女将・アイリーン",
+          "ko": "여주인 · 아이린",
+          "es": "Posadera · Irene",
+          "pt-BR": "Estalajadeira · Irene",
+          "fr": "Aubergiste · Irène",
+          "de": "Wirtin · Irene",
+          "ru": "Хозяйка · Ирен",
+          "id": "Pemilik Kedai · Irene"
+        },
         "race": "人類",
         "rpg_class": "酒館掌櫃",
         "avatar_url": "https://cdn.azurlane.uk/npcs/npc-innkeeper/0_initial.jpg",
@@ -135,7 +163,21 @@
       },
       {
         "id": "npc-knight",
+        "canonical_name": "Wandering Blade · Raine",
         "name": "流浪劍士・雷恩",
+        "translations": {
+          "en": "Wandering Blade · Raine",
+          "zh-TW": "流浪劍士・雷恩",
+          "zh-CN": "流浪剑士・雷恩",
+          "ja": "流浪の剣士・レイン",
+          "ko": "방랑 검사 · 레인",
+          "es": "Espadachín Errante · Raine",
+          "pt-BR": "Espadachim Errante · Raine",
+          "fr": "Épéiste Errant · Raine",
+          "de": "Wandernder Schwertkämpfer · Raine",
+          "ru": "Странствующий мечник · Рейн",
+          "id": "Pendekar Pengembara · Raine"
+        },
         "race": "半精靈",
         "rpg_class": "符文劍士",
         "avatar_url": "https://cdn.azurlane.uk/npcs/npc-knight/0_initial.jpg",
@@ -208,6 +250,8 @@
     {
       "key": "human",
       "label": "人類",
+      "playable": true,
+      "entity_kind": "sentient",
       "translations": {"en": "Human", "zh-TW": "人類", "zh-CN": "人类", "ja": "人間", "ko": "인간"},
       "public_description": "五官與身形貼近常人，黑髮或栗棕髮與深色雙瞳為主，無異族特徵。",
       "visual_traits": "五官與身形貼近常人，黑髮或栗棕髮與深色雙瞳為主",
@@ -218,6 +262,8 @@
     {
       "key": "elf",
       "label": "精靈",
+      "playable": true,
+      "entity_kind": "sentient",
       "translations": {"en": "Elf", "zh-TW": "精靈", "zh-CN": "精灵", "ja": "エルフ", "ko": "엘프"},
       "public_description": "修長尖耳、清冽勻稱輪廓，髮色多偏向銀白、亞麻金或翠綠，舉止輕盈從容。",
       "visual_traits": "修長尖耳、清冽勻稱輪廓，髮色偏銀白、亞麻金或翠綠",
@@ -228,6 +274,8 @@
     {
       "key": "half_elf",
       "label": "半精靈",
+      "playable": true,
+      "entity_kind": "sentient",
       "translations": {"en": "Half-Elf", "zh-TW": "半精靈", "zh-CN": "半精灵", "ja": "ハーフエルフ", "ko": "하프엘프"},
       "public_description": "耳尖略呈微弧尖形、輪廓柔和立體，兼具精靈靈氣與人類親和感。",
       "visual_traits": "耳尖略呈微弧尖形，兼具精靈靈氣與人類親和感",
@@ -238,6 +286,8 @@
     {
       "key": "dwarf",
       "label": "矮人",
+      "playable": true,
+      "entity_kind": "sentient",
       "translations": {"en": "Dwarf", "zh-TW": "矮人", "zh-CN": "矮人", "ja": "ドワーフ", "ko": "드워프"},
       "public_description": "身形結實敦厚、肩背寬闊，多蓄濃密絡腮鬍或編辮，雙手佈滿鍛打痕跡。",
       "visual_traits": "身形結實敦厚、肩背寬闊，多蓄絡腮鬍或厚實編辮",
@@ -248,6 +298,8 @@
     {
       "key": "orc",
       "label": "獸人",
+      "playable": true,
+      "entity_kind": "sentient",
       "translations": {"en": "Orc", "zh-TW": "獸人", "zh-CN": "兽人", "ja": "オーク", "ko": "오크"},
       "public_description": "體格高大健壯，下顎微露犬齒、膚色偏灰綠或古銅，眉骨與肩線粗獷剛硬。",
       "visual_traits": "體格高大健壯，下顎微露犬齒、膚色偏灰綠或古銅",
@@ -258,6 +310,8 @@
     {
       "key": "dragonborn",
       "label": "龍裔",
+      "playable": true,
+      "entity_kind": "sentient",
       "translations": {"en": "Dragonborn", "zh-TW": "龍裔", "zh-CN": "龙裔", "ja": "ドラゴンボーン", "ko": "드래곤본"},
       "public_description": "臉頰、頸側或手背覆有細緻龍鱗紋理，瞳孔為金色或琥珀色豎瞳，神態沉穩威嚴。",
       "visual_traits": "臉頰、頸側或手背覆有細緻龍鱗紋理，金色或琥珀色豎瞳",
@@ -268,11 +322,49 @@
     {
       "key": "star_cantor_kin",
       "label": "星詠混血",
+      "playable": true,
+      "entity_kind": "sentient",
       "translations": {"en": "Star-Cantor Kin", "zh-TW": "星詠混血", "zh-CN": "星咏混血", "ja": "星詠混血", "ko": "성영 혼혈"},
       "public_description": "瞳孔深處隱約流轉星塵般的銀藍或紫金微光，髮絲偶夾一縷銀白，眉心或鎖骨常帶有淡微星紋印記；對星象與魔力波動格外敏銳，整體輪廓仍接近常人，若刻意遮掩亦能低調融入人群。",
       "visual_traits": "瞳孔深處隱約流轉星塵般的銀藍或紫金微光，髮絲偶夾銀白，眉心或鎖骨常有淡微星紋印記；整體輪廓仍接近常人",
       "visual_prompt_en": "humanoid with subtle stardust shimmer in the eyes and faint brow mark",
       "natural_lifespan_years": 240,
+      "lifespan_variance_pct": 20
+    },
+    {
+      "key": "beast",
+      "label": "野獸",
+      "playable": false,
+      "entity_kind": "creature",
+      "translations": {"en": "Beast", "zh-TW": "野獸", "zh-CN": "野兽", "ja": "獣", "ko": "야수", "es": "Bestia", "pt-BR": "Fera", "fr": "Bête", "de": "Wildtier", "ru": "Зверь", "id": "Satwa Liar"},
+      "public_description": "棲息於荒野或城鎮邊緣的非智慧動物與野獸，能依本能反應與互動，但不通人語。",
+      "visual_traits": "毛皮與身軀線條自然野性的動物外貌",
+      "visual_prompt_en": "realistic medieval wild animal",
+      "natural_lifespan_years": 20,
+      "lifespan_variance_pct": 25
+    },
+    {
+      "key": "dog",
+      "label": "狗",
+      "playable": false,
+      "entity_kind": "creature",
+      "translations": {"en": "Dog", "zh-TW": "狗", "zh-CN": "狗", "ja": "犬", "ko": "개", "es": "Perro", "pt-BR": "Cão", "fr": "Chien", "de": "Hund", "ru": "Собака", "id": "Anjing"},
+      "public_description": "穿梭於街巷或酒館門前的犬隻，嗅覺靈敏，會以搖尾、嗅聞或吠叫回應周遭動靜。",
+      "visual_traits": "犬耳、四足、毛色自然的寫實犬隻",
+      "visual_prompt_en": "realistic medieval village dog",
+      "natural_lifespan_years": 15,
+      "lifespan_variance_pct": 20
+    },
+    {
+      "key": "horse",
+      "label": "馬",
+      "playable": false,
+      "entity_kind": "creature",
+      "translations": {"en": "Horse", "zh-TW": "馬", "zh-CN": "马", "ja": "馬", "ko": "말", "es": "Caballo", "pt-BR": "Cavalo", "fr": "Cheval", "de": "Pferd", "ru": "Лошадь", "id": "Kuda"},
+      "public_description": "繫於馬廄或驛道的乘騎與挽馬，性情或溫馴或烈性，以嘶鳴與踏蹄表達警覺。",
+      "visual_traits": "體格健壯、鬃毛與馬鞍齊備的寫實馬匹",
+      "visual_prompt_en": "realistic medieval horse",
+      "natural_lifespan_years": 25,
       "lifespan_variance_pct": 20
     }
   ],

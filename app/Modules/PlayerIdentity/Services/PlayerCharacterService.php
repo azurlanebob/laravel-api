@@ -110,7 +110,11 @@ final class PlayerCharacterService
             $originLabel = trim((string) ($pack['default_origin_label'] ?? $originLabel)) ?: $originLabel;
 
             if (isset($pack['races']) && is_array($pack['races']) && $pack['races'] !== []) {
-                $extracted = $this->extractLabelsOrKeys($pack['races']);
+                $playableRaces = array_values(array_filter(
+                    $pack['races'],
+                    static fn (mixed $item): bool => ! is_array($item) || (($item['playable'] ?? true) !== false && ($item['entity_kind'] ?? 'sentient') !== 'creature'),
+                ));
+                $extracted = $this->extractLabelsOrKeys($playableRaces);
                 if ($extracted !== []) {
                     $races = $extracted;
                 }
@@ -1452,6 +1456,20 @@ final class PlayerCharacterService
         }
         foreach (['王子', '公主', '國王', '皇后', '失憶', '勇者', '魔王', 'prince', 'princess', 'amnesiac'] as $bad) {
             if (str_contains(mb_strtolower($label.' '.$key), $bad)) {
+                return false;
+            }
+        }
+        foreach (is_array($pack['races'] ?? null) ? $pack['races'] : [] as $race) {
+            if (! is_array($race)) {
+                continue;
+            }
+            $isNonPlayable = ($race['playable'] ?? true) === false || ($race['entity_kind'] ?? 'sentient') === 'creature';
+            if (! $isNonPlayable) {
+                continue;
+            }
+            $rKey = mb_strtolower(trim((string) ($race['key'] ?? '')));
+            $rLabel = mb_strtolower(trim((string) ($race['label'] ?? '')));
+            if ($key === $rKey || mb_strtolower($label) === $rLabel) {
                 return false;
             }
         }

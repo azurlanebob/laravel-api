@@ -69,6 +69,8 @@ final class World extends Model
             $races[] = [
                 'key' => (string) ($race['key'] ?? ''),
                 'label' => (string) ($race['label'] ?? ''),
+                'playable' => array_key_exists('playable', $race) ? (bool) $race['playable'] : true,
+                'entity_kind' => (string) ($race['entity_kind'] ?? 'sentient'),
                 'translations' => is_array($race['translations'] ?? null) ? $race['translations'] : [],
                 'public_description' => (string) ($race['public_description'] ?? ''),
             ];
