@@ -11,9 +11,11 @@ use App\Modules\Economy\Models\Wallet;
 use App\Modules\PlayerIdentity\Models\PlayerCharacter;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
 use App\Modules\World\Models\World;
+use App\Modules\World\Models\WorldEntityState;
 use App\Modules\World\Services\WorldPackService;
 use App\Support\Tracing\OtlpTracer;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -134,7 +136,7 @@ final class EconomyService
                 continue;
             }
             $matchedTemplate = $this->matchTemplateByLabel($templates->all(), $cleanLabel, $labelToKey[mb_strtolower($cleanLabel)] ?? null);
-            InventoryItem::query()->create([
+            $created = InventoryItem::query()->create([
                 'id' => strtoupper((string) Str::ulid()),
                 'world_id' => $worldId,
                 'owner_type' => InventoryItem::OWNER_CHARACTER,
@@ -155,6 +157,7 @@ final class EconomyService
                 'is_trackable' => $matchedTemplate ? $matchedTemplate->is_trackable : true,
                 'condition_score' => 100,
             ]);
+            $this->appendTrackableAcquiredEvent($created, $matchedTemplate?->code, $character->id);
         }
     }
 
@@ -223,7 +226,7 @@ final class EconomyService
         $goldBarTpl = $templates->firstWhere('code', 'gold_bar');
 
         if ($goldBars > 0) {
-            InventoryItem::query()->create([
+            $goldItem = InventoryItem::query()->create([
                 'id' => strtoupper((string) Str::ulid()),
                 'world_id' => $worldId,
                 'owner_type' => InventoryItem::OWNER_CHARACTER,
@@ -244,6 +247,7 @@ final class EconomyService
                 'is_trackable' => true,
                 'condition_score' => 100,
             ]);
+            $this->appendTrackableAcquiredEvent($goldItem, 'gold_bar', $character->id);
         }
 
         foreach ($wealthNotes as $note) {
@@ -257,7 +261,7 @@ final class EconomyService
             $tr['en'] = $noteNameEN !== '' ? $noteNameEN : $noteName;
             $tr[$locale] = $noteName;
 
-            InventoryItem::query()->create([
+            $noteItem = InventoryItem::query()->create([
                 'id' => strtoupper((string) Str::ulid()),
                 'world_id' => $worldId,
                 'owner_type' => InventoryItem::OWNER_CHARACTER,
@@ -276,6 +280,7 @@ final class EconomyService
                 'is_trackable' => true,
                 'condition_score' => 100,
             ]);
+            $this->appendTrackableAcquiredEvent($noteItem, null, $character->id);
         }
 
         $insertGear = function (array $items, string $status) use ($worldId, $character, $templates, $starTs, $locale): void {
@@ -295,7 +300,7 @@ final class EconomyService
                 $tr['en'] = $nameEN !== '' ? $nameEN : $name;
                 $tr[$locale] = $name;
 
-                InventoryItem::query()->create([
+                $createdGear = InventoryItem::query()->create([
                     'id' => strtoupper((string) Str::ulid()),
                     'world_id' => $worldId,
                     'owner_type' => InventoryItem::OWNER_CHARACTER,
@@ -316,6 +321,7 @@ final class EconomyService
                     'is_trackable' => true,
                     'condition_score' => 100,
                 ]);
+                $this->appendTrackableAcquiredEvent($createdGear, $matched?->code, $character->id);
             }
         };
 
@@ -355,6 +361,7 @@ final class EconomyService
                     'currencies' => $this->listWorldCurrencies($worldId),
                     'wallets' => $assets['wallets'],
                     'inventories' => $assets['inventories'],
+                    'inventory_groups' => $this->groupInventoryBatches($assets['inventories']),
                 ];
             },
         );
@@ -494,5 +501,83 @@ final class EconomyService
         }
 
         return null;
+    }
+
+    /**
+     * Option A batch aggregation for display while keeping each inventory row independent for provenance.
+     *
+     * @param  list<array<string, mixed>>  $inventories
+     * @return list<array<string, mixed>>
+     */
+    private function groupInventoryBatches(array $inventories): array
+    {
+        $groups = [];
+        foreach ($inventories as $inv) {
+            $key = ($inv['template_id'] ?: $inv['canonical_name']).'|'.$inv['item_status'];
+            if (! isset($groups[$key])) {
+                $groups[$key] = [
+                    'template_id' => $inv['template_id'] ?? null,
+                    'template_code' => $inv['template_code'] ?? null,
+                    'canonical_name' => $inv['canonical_name'] ?? '',
+                    'display_name' => $inv['display_name'] ?? ($inv['canonical_name'] ?? ''),
+                    'translations' => $inv['translations'] ?? [],
+                    'category' => $inv['category'] ?? 'narrative',
+                    'item_status' => $inv['item_status'] ?? 'intact',
+                    'status_label' => $inv['status_label'] ?? null,
+                    'total_quantity' => 0,
+                    'batch_count' => 0,
+                    'batch_ids' => [],
+                ];
+            }
+            $groups[$key]['total_quantity'] += (int) ($inv['quantity'] ?? 1);
+            $groups[$key]['batch_count']++;
+            $groups[$key]['batch_ids'][] = (string) $inv['id'];
+        }
+
+        return array_values($groups);
+    }
+
+    private function appendTrackableAcquiredEvent(InventoryItem $item, ?string $templateCode, ?string $causalCharacterId): void
+    {
+        if (! $item->is_trackable || ! Schema::hasTable('world_entity_states')) {
+            return;
+        }
+        $ts = (int) ($item->acquired_star_timestamp ?? 0);
+        $canonicalName = trim((string) ($item->custom_name ?: $item->original_name ?: 'Item'));
+        $zhName = trim((string) (($item->translations['zh-TW'] ?? '') ?: $item->original_name ?: $canonicalName));
+        $summaryEn = "{$canonicalName} was acquired.";
+        $summaryZh = "取得「{$zhName}」。";
+
+        WorldEntityState::query()->create([
+            'id' => strtoupper((string) Str::ulid()),
+            'world_id' => (string) ($item->world_id ?: World::DEFAULT_WORLD_ID),
+            'entity_type' => WorldEntityState::ENTITY_ITEM,
+            'entity_id' => (string) $item->id,
+            'status' => 'acquired',
+            'prerequisite_status' => null,
+            'state_payload' => [
+                'to_owner' => [
+                    'owner_type' => (string) $item->owner_type,
+                    'owner_id' => (string) $item->owner_id,
+                ],
+                'quantity' => (int) $item->quantity,
+                'item_status' => (string) $item->item_status,
+                'condition_score' => (int) $item->condition_score,
+                'template_code' => $templateCode,
+                'canonical_name' => $canonicalName,
+            ],
+            'summary_en' => $summaryEn,
+            'summary_original' => $summaryZh,
+            'summary_translations' => [
+                'en' => $summaryEn,
+                'zh-TW' => $summaryZh,
+            ],
+            'source_locale' => 'en',
+            'is_major_event' => false,
+            'effective_star_time' => $ts > 0 ? StarCalendar::fromTimestamp($ts) : null,
+            'effective_star_timestamp' => $ts,
+            'causal_character_id' => $causalCharacterId,
+            'created_at' => now('UTC'),
+        ]);
     }
 }

@@ -31,6 +31,8 @@ Route::prefix('v1')->group(function (): void {
         ->where('locationId', '[A-Za-z0-9_-]+');
     Route::get('/locations/{locationId}/visuals', [LocationController::class, 'visuals'])
         ->where('locationId', '[A-Za-z0-9_-]+');
+    Route::get('/locations/{locationId}/timeline', [LocationController::class, 'timeline'])
+        ->where('locationId', '[A-Za-z0-9_-]+');
 
     Route::prefix('internal')->middleware(InternalTokenMiddleware::class)->group(function (): void {
         Route::get('/worlds/{worldId}', [InternalWorldController::class, 'show'])
@@ -68,6 +70,8 @@ Route::prefix('v1')->group(function (): void {
         ->where('id', '[A-Za-z0-9]{10,32}');
     Route::match(['post', 'patch', 'put', 'delete'], '/characters/{id}/assets', [EconomyController::class, 'lockedAssetsMutation'])
         ->where('id', '[A-Za-z0-9]{10,32}');
+    Route::get('/items/{inventoryId}/timeline', [EconomyController::class, 'itemTimeline'])
+        ->where('inventoryId', '[A-Za-z0-9_-]{10,64}');
 
     Route::get('/characters/{id}/npc-knowledge', [NpcKnowledgeController::class, 'index'])
         ->where('id', '[A-Za-z0-9]{10,32}');

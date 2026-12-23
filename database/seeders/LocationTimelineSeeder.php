@@ -218,5 +218,8 @@ final class LocationTimelineSeeder extends Seeder
                 ]
             );
         }
+
+        // Backfill acquired world_entity_states for trackable items seeded before migration 000017.
+        (new EconomySeeder)->backfillMissingAcquiredStates($now);
     }
 }
