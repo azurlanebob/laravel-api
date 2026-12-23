@@ -69,7 +69,29 @@
       {"kw": "女将", "role": "酒館掌櫃", "race": "人類"},
       {"kw": "swordsman", "role": "符文劍士", "race": "半精靈"},
       {"kw": "knight", "role": "符文劍士", "race": "半精靈"},
-      {"kw": "劍士", "role": "符文劍士", "race": "半精靈"}
+      {"kw": "劍士", "role": "符文劍士", "race": "半精靈"},
+      {"kw": "thief", "role": "盜賊", "race": "人類"},
+      {"kw": "cutpurse", "role": "盜賊", "race": "人類"},
+      {"kw": "pickpocket", "role": "盜賊", "race": "人類"},
+      {"kw": "盜賊", "role": "盜賊", "race": "人類"},
+      {"kw": "小偷", "role": "盜賊", "race": "人類"},
+      {"kw": "scavenger", "role": "拾荒者", "race": "人類"},
+      {"kw": "拾荒者", "role": "拾荒者", "race": "人類"}
+    ],
+    "weather_catalog": [
+      {"key": "clear_breeze", "label": "晴朗微風", "category": "clear", "degradation_multiplier": 1.0, "min_duration_minutes": 120, "max_duration_minutes": 720, "default_duration_minutes": 360, "translations": {"en": "Clear & Breezy", "zh-TW": "晴朗微風", "zh-CN": "晴朗微风", "ja": "晴れ・微風", "ko": "맑고 산들바람", "es": "Despejado y con brisa", "pt-BR": "Limpo e com brisa", "fr": "Clair et venteux", "de": "Klar und leicht windig", "ru": "Ясно и лёгкий ветер", "id": "Cerah Berangin"}},
+      {"key": "overcast", "label": "陰雲密佈", "category": "clear", "degradation_multiplier": 1.1, "min_duration_minutes": 120, "max_duration_minutes": 720, "default_duration_minutes": 300, "translations": {"en": "Overcast Skies", "zh-TW": "陰雲密佈", "zh-CN": "阴云密布", "ja": "曇り空", "ko": "짙은 구름", "es": "Cielo nublado", "pt-BR": "Céu nublado", "fr": "Ciel couvert", "de": "Bedeckter Himmel", "ru": "Пасмурно", "id": "Mendung Tebal"}},
+      {"key": "cool_breeze", "label": "微風轉涼", "category": "wind", "degradation_multiplier": 1.2, "min_duration_minutes": 60, "max_duration_minutes": 360, "default_duration_minutes": 180, "translations": {"en": "Chilly Breeze", "zh-TW": "微風轉涼", "zh-CN": "微风转凉", "ja": "涼風", "ko": "서늘한 바람", "es": "Brisa fresca", "pt-BR": "Brisa fria", "fr": "Brise fraîche", "de": "Kühle Brise", "ru": "Прохладный ветер", "id": "Angin Sejuk"}},
+      {"key": "fierce_gale", "label": "狂風呼嘯", "category": "wind", "degradation_multiplier": 1.5, "min_duration_minutes": 60, "max_duration_minutes": 480, "default_duration_minutes": 180, "translations": {"en": "Howling Gale", "zh-TW": "狂風呼嘯", "zh-CN": "狂风呼啸", "ja": "吹き荒れる強風", "ko": "거센 강풍", "es": "Vendaval aullante", "pt-BR": "Vendaval uivante", "fr": "Vent violent", "de": "Heulender Sturmwind", "ru": "Шквальный ветер", "id": "Angin Kencang"}},
+      {"key": "light_rain", "label": "細雨綿綿", "category": "rain", "degradation_multiplier": 1.8, "min_duration_minutes": 10, "max_duration_minutes": 180, "default_duration_minutes": 90, "translations": {"en": "Steady Drizzle", "zh-TW": "細雨綿綿", "zh-CN": "细雨绵绵", "ja": "しとしとと降る小雨", "ko": "부슬비", "es": "Llovizna persistente", "pt-BR": "Chuvisco contínuo", "fr": "Bruine fine", "de": "Leichter Nieselregen", "ru": "Моросящий дождь", "id": "Gerimis Halus"}},
+      {"key": "heavy_rain", "label": "傾盆大雨", "category": "rain", "degradation_multiplier": 2.8, "min_duration_minutes": 1440, "max_duration_minutes": 4320, "default_duration_minutes": 2880, "translations": {"en": "Torrential Downpour", "zh-TW": "傾盆大雨", "zh-CN": "倾盆大雨", "ja": "土砂降りの大雨", "ko": "폭우", "es": "Aguacero torrencial", "pt-BR": "Chuva torrencial", "fr": "Pluie torrentielle", "de": "Sintflutartiger Regen", "ru": "Проливной ливень", "id": "Hujan Deras"}},
+      {"key": "thunderstorm", "label": "雷鳴暴雨", "category": "rain", "degradation_multiplier": 3.2, "min_duration_minutes": 60, "max_duration_minutes": 360, "default_duration_minutes": 180, "translations": {"en": "Thunderstorm", "zh-TW": "雷鳴暴雨", "zh-CN": "雷鸣暴雨", "ja": "雷雨", "ko": "뇌우", "es": "Tormenta eléctrica", "pt-BR": "Tempestade com trovões", "fr": "Orage violent", "de": "Gewittersturm", "ru": "Гроза с ливнем", "id": "Badai Petir"}},
+      {"key": "squall_storm", "label": "暴風驟雨", "category": "rain", "degradation_multiplier": 3.5, "min_duration_minutes": 180, "max_duration_minutes": 1440, "default_duration_minutes": 480, "translations": {"en": "Fierce Squall", "zh-TW": "暴風驟雨", "zh-CN": "暴风骤雨", "ja": "暴風雨", "ko": "폭풍우", "es": "Tempestad furiosa", "pt-BR": "Tempestade violenta", "fr": "Tempête battante", "de": "Heftiger Unwettersturm", "ru": "Буря с ливнем", "id": "Badai Angin Hujan"}},
+      {"key": "light_mist", "label": "薄霧瀰漫", "category": "fog", "degradation_multiplier": 1.2, "min_duration_minutes": 60, "max_duration_minutes": 240, "default_duration_minutes": 120, "translations": {"en": "Drifting Mist", "zh-TW": "薄霧瀰漫", "zh-CN": "薄雾弥漫", "ja": "淡い霧", "ko": "옅은 안개", "es": "Neblina ligera", "pt-BR": "Névoa leve", "fr": "Brume légère", "de": "Leichter Nebel", "ru": "Лёгкий туман", "id": "Kabut Tipis"}},
+      {"key": "dense_fog", "label": "濃霧瀰漫", "category": "fog", "degradation_multiplier": 1.4, "min_duration_minutes": 120, "max_duration_minutes": 480, "default_duration_minutes": 240, "translations": {"en": "Thick Fog", "zh-TW": "濃霧瀰漫", "zh-CN": "浓雾弥漫", "ja": "濃霧", "ko": "짙은 안개", "es": "Niebla espesa", "pt-BR": "Nevoeiro denso", "fr": "Brouillard épais", "de": "Dichter Nebel", "ru": "Густой туман", "id": "Kabut Tebal"}},
+      {"key": "light_snow", "label": "初雪飄落", "category": "snow", "degradation_multiplier": 1.8, "min_duration_minutes": 60, "max_duration_minutes": 360, "default_duration_minutes": 180, "translations": {"en": "Falling First Snow", "zh-TW": "初雪飄落", "zh-CN": "初雪飘落", "ja": "舞う初雪", "ko": "흩날리는 첫눈", "es": "Nevada ligera", "pt-BR": "Neve leve caindo", "fr": "Première neige", "de": "Leichter Schneefall", "ru": "Лёгкий снегопад", "id": "Salju Turun Ringan"}},
+      {"key": "heavy_snow", "label": "大雪紛飛", "category": "snow", "degradation_multiplier": 2.4, "min_duration_minutes": 720, "max_duration_minutes": 2880, "default_duration_minutes": 1440, "translations": {"en": "Heavy Snowfall", "zh-TW": "大雪紛飛", "zh-CN": "大雪纷飞", "ja": "降りしきる大雪", "ko": "함박눈", "es": "Fuerte nevada", "pt-BR": "Nevasca intensa", "fr": "Fortes chutes de neige", "de": "Starker Schneefall", "ru": "Сильный снегопад", "id": "Hujan Salju Lebat"}},
+      {"key": "blizzard", "label": "狂風暴雪", "category": "snow", "degradation_multiplier": 3.2, "min_duration_minutes": 360, "max_duration_minutes": 1440, "default_duration_minutes": 720, "translations": {"en": "Raging Blizzard", "zh-TW": "狂風暴雪", "zh-CN": "狂风暴雪", "ja": "猛吹雪", "ko": "거센 눈보라", "es": "Ventisca feroz", "pt-BR": "Nevasca furiosa", "fr": "Blizzard déchaîné", "de": "Tobender Schneesturm", "ru": "Свирепая метель", "id": "Badai Salju"}}
     ],
     "default_scene": {
       "location": "港邊酒館",
@@ -357,6 +379,32 @@
         "altruism": [50, 85],
         "extroversion": [40, 70],
         "directness": [55, 85]
+      }
+    },
+    "thief": {
+      "key": "thief",
+      "label": "盜賊",
+      "translations": {"en": "Thief", "zh-TW": "盜賊", "zh-CN": "盗贼", "ja": "盗賊"},
+      "dimensions": {
+        "courage": [35, 70],
+        "suspicion": [65, 95],
+        "proactivity": [60, 90],
+        "altruism": [10, 40],
+        "extroversion": [30, 65],
+        "directness": [15, 45]
+      }
+    },
+    "scavenger": {
+      "key": "scavenger",
+      "label": "拾荒者",
+      "translations": {"en": "Scavenger", "zh-TW": "拾荒者", "zh-CN": "拾荒者", "ja": "拾い屋"},
+      "dimensions": {
+        "courage": [30, 65],
+        "suspicion": [60, 90],
+        "proactivity": [55, 85],
+        "altruism": [15, 45],
+        "extroversion": [25, 55],
+        "directness": [25, 55]
       }
     }
   },

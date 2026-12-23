@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
+use App\Modules\PlayerIdentity\Support\StarCalendar;
 use App\Modules\World\Models\World;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -469,13 +470,16 @@ final class EconomySeeder extends Seeder
                         }
                         $tplId = $templateByZh[$label] ?? null;
                         $tpl = $tplId !== null ? ($templates[$tplId] ?? null) : null;
+                        $invId = strtoupper((string) Str::ulid());
+                        $isTrackable = $tpl ? (bool) $tpl->is_trackable : true;
+                        $canonicalName = $tpl ? $tpl->canonical_name : $label;
                         DB::table('inventories')->insert([
-                            'id' => strtoupper((string) Str::ulid()),
+                            'id' => $invId,
                             'world_id' => $worldId,
                             'owner_type' => 'character',
                             'owner_id' => $char->id,
                             'template_id' => $tpl?->id,
-                            'custom_name' => $tpl ? $tpl->canonical_name : $label,
+                            'custom_name' => $canonicalName,
                             'original_name' => $label,
                             'source_locale' => 'zh-TW',
                             'translations' => $tpl ? $tpl->translations : json_encode(['zh-TW' => $label], JSON_UNESCAPED_UNICODE),
@@ -485,11 +489,12 @@ final class EconomySeeder extends Seeder
                             'instance_stats' => json_encode(new \stdClass()),
                             'acquired_star_timestamp' => $starTs,
                             'updated_star_timestamp' => $starTs,
-                            'is_trackable' => $tpl ? (bool) $tpl->is_trackable : true,
+                            'is_trackable' => $isTrackable,
                             'condition_score' => 100,
                             'created_at' => $now,
                             'updated_at' => $now,
                         ]);
+                        $this->appendAcquiredState($worldId, $invId, 'character', (string) $char->id, 1, 'equipped', $tpl?->code, $canonicalName, $label, $starTs, (string) $char->id, $now);
                     }
                 }
             }
@@ -547,8 +552,10 @@ final class EconomySeeder extends Seeder
                     if (! $tpl) {
                         continue;
                     }
+                    $invId = strtoupper((string) Str::ulid());
+                    $isTrackable = (bool) $tpl->is_trackable;
                     DB::table('inventories')->insert([
-                        'id' => strtoupper((string) Str::ulid()),
+                        'id' => $invId,
                         'world_id' => World::DEFAULT_WORLD_ID,
                         'owner_type' => 'npc',
                         'owner_id' => $npcId,
@@ -563,13 +570,108 @@ final class EconomySeeder extends Seeder
                         'instance_stats' => json_encode(new \stdClass()),
                         'acquired_star_timestamp' => 0,
                         'updated_star_timestamp' => 0,
-                        'is_trackable' => (bool) $tpl->is_trackable,
+                        'is_trackable' => $isTrackable,
                         'condition_score' => 100,
                         'created_at' => $now,
                         'updated_at' => $now,
                     ]);
+                    if ($isTrackable) {
+                        $this->appendAcquiredState(World::DEFAULT_WORLD_ID, $invId, 'npc', (string) $npcId, (int) $itemSpec['qty'], (string) $itemSpec['status'], (string) $tpl->code, (string) $tpl->canonical_name, (string) $tpl->canonical_name, 0, null, $now);
+                    }
                 }
             }
         }
+
+        $this->backfillMissingAcquiredStates($now);
+    }
+
+    public function backfillMissingAcquiredStates(mixed $now = null): void
+    {
+        if (! Schema::hasTable('inventories') || ! Schema::hasTable('world_entity_states')) {
+            return;
+        }
+        $now ??= now('UTC');
+        $templates = Schema::hasTable('item_templates')
+            ? DB::table('item_templates')->get()->keyBy('id')
+            : collect();
+
+        $rows = DB::table('inventories')
+            ->where('is_trackable', true)
+            ->get();
+
+        foreach ($rows as $row) {
+            $tpl = $row->template_id !== null ? ($templates[$row->template_id] ?? null) : null;
+            $canonical = (string) ($row->custom_name ?: ($tpl?->canonical_name ?: $row->original_name));
+            $zhName = (string) ($row->original_name ?: $canonical);
+            $causalCharId = $row->owner_type === 'character' ? (string) $row->owner_id : null;
+            $this->appendAcquiredState(
+                (string) ($row->world_id ?: World::DEFAULT_WORLD_ID),
+                (string) $row->id,
+                (string) $row->owner_type,
+                (string) $row->owner_id,
+                (int) ($row->quantity ?? 1),
+                (string) ($row->item_status ?: 'intact'),
+                $tpl?->code,
+                $canonical,
+                $zhName,
+                (int) ($row->acquired_star_timestamp ?? 0),
+                $causalCharId,
+                $now,
+            );
+        }
+    }
+
+    private function appendAcquiredState(
+        string $worldId,
+        string $inventoryId,
+        string $ownerType,
+        string $ownerId,
+        int $qty,
+        string $itemStatus,
+        ?string $templateCode,
+        string $canonicalName,
+        string $zhName,
+        int $starTs,
+        ?string $causalCharacterId,
+        mixed $now,
+    ): void {
+        if (! Schema::hasTable('world_entity_states')) {
+            return;
+        }
+        $exists = DB::table('world_entity_states')
+            ->where('world_id', $worldId)
+            ->where('entity_type', 'item')
+            ->where('entity_id', $inventoryId)
+            ->exists();
+        if ($exists) {
+            return;
+        }
+        $summaryEn = "{$canonicalName} was acquired.";
+        $summaryZh = "取得「{$zhName}」。";
+        DB::table('world_entity_states')->insert([
+            'id' => strtoupper((string) Str::ulid()),
+            'world_id' => $worldId,
+            'entity_type' => 'item',
+            'entity_id' => $inventoryId,
+            'status' => 'acquired',
+            'prerequisite_status' => null,
+            'state_payload' => json_encode([
+                'to_owner' => ['owner_type' => $ownerType, 'owner_id' => $ownerId],
+                'quantity' => $qty,
+                'item_status' => $itemStatus,
+                'condition_score' => 100,
+                'template_code' => $templateCode,
+                'canonical_name' => $canonicalName,
+            ], JSON_UNESCAPED_UNICODE),
+            'summary_en' => $summaryEn,
+            'summary_original' => $summaryZh,
+            'summary_translations' => json_encode(['en' => $summaryEn, 'zh-TW' => $summaryZh], JSON_UNESCAPED_UNICODE),
+            'source_locale' => 'en',
+            'is_major_event' => false,
+            'effective_star_time' => $starTs > 0 ? json_encode(StarCalendar::fromTimestamp($starTs), JSON_UNESCAPED_UNICODE) : null,
+            'effective_star_timestamp' => $starTs,
+            'causal_character_id' => $causalCharacterId,
+            'created_at' => $now,
+        ]);
     }
 }
