@@ -198,6 +198,12 @@ final class WorldPackService
             'public_description' => (string) ($race['public_description'] ?? $label),
             'visual_traits' => (string) ($race['visual_traits'] ?? $race['public_description'] ?? $label),
             'visual_prompt_en' => (string) ($race['visual_prompt_en'] ?? 'fantasy humanoid traveler'),
+            'natural_lifespan_years' => isset($race['natural_lifespan_years']) && (int) $race['natural_lifespan_years'] > 0
+                ? (int) $race['natural_lifespan_years']
+                : 100,
+            'lifespan_variance_pct' => isset($race['lifespan_variance_pct']) && (int) $race['lifespan_variance_pct'] > 0
+                ? (int) $race['lifespan_variance_pct']
+                : 20,
         ];
 
         $world->races = $existingRaces;

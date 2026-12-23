@@ -1,0 +1,986 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Storybook\Services;
+
+use App\Modules\ChatHotPath\Models\ChatMessage;
+use App\Modules\ChatHotPath\Models\ChatMessageTranslation;
+use App\Modules\ChatHotPath\Models\NpcAvatar;
+use App\Modules\ChatHotPath\Support\SupportedLocales;
+use App\Modules\PlayerIdentity\Models\NpcCharacterKnowledge;
+use App\Modules\PlayerIdentity\Models\PlayerCharacter;
+use App\Modules\PlayerIdentity\Support\StarCalendar;
+use App\Modules\PlayerIdentity\Support\UserContext;
+use App\Modules\Storybook\Models\Chapter;
+use App\Modules\World\Models\World;
+use App\Modules\World\Models\WorldEntityState;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+final class StorybookService
+{
+    /**
+     * Localized labels for the virtual unchaptered section ("往昔手記").
+     *
+     * @var array<string, string>
+     */
+    private const array PAST_NOTES_LABELS = [
+        'en' => 'Past Chronicles',
+        'zh-TW' => '往昔手記',
+        'zh-CN' => '往昔手记',
+        'ja' => '往時の手記',
+        'ko' => '지난 수기',
+        'es' => 'Crónicas Pasadas',
+        'pt-BR' => 'Crônicas Passadas',
+        'fr' => 'Chroniques Passées',
+        'de' => 'Frühere Aufzeichnungen',
+        'ru' => 'Былые записки',
+        'id' => 'Catatan Masa Lalu',
+    ];
+
+    /**
+     * Localized fallback labels when a chapter's AI title is still awaiting completion.
+     *
+     * @var array<string, string>
+     */
+    private const array UNTITLED_CHAPTER_PREFIX = [
+        'en' => 'Chronicle',
+        'zh-TW' => '旅途篇章',
+        'zh-CN' => '旅途篇章',
+        'ja' => '旅の章',
+        'ko' => '여정의 장',
+        'es' => 'Crónica',
+        'pt-BR' => 'Crônica',
+        'fr' => 'Chronique',
+        'de' => 'Kapitel',
+        'ru' => 'Глава',
+        'id' => 'Bab Perjalanan',
+    ];
+
+    /**
+     * Public observer-dimension directory of all characters & NPCs in a world.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listStorybooks(
+        string $worldId,
+        ?string $entityType,
+        string $locale,
+        ?string $search,
+        ?UserContext $viewer,
+    ): array {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+        $viewerLocale = SupportedLocales::normalize($locale);
+        $needle = mb_strtolower(trim((string) $search));
+        $filterType = in_array($entityType, ['character', 'npc'], true) ? $entityType : 'all';
+
+        $stats = $this->loadParticipantStats($cleanWorldId);
+        $chapterCounts = $this->loadCharacterChapterCounts($cleanWorldId);
+
+        $items = [];
+
+        if ($filterType === 'all' || $filterType === 'character') {
+            $characters = PlayerCharacter::query()
+                ->where('world_id', $cleanWorldId)
+                ->orderByDesc('updated_at')
+                ->orderBy('id')
+                ->get();
+
+            foreach ($characters as $char) {
+                $profile = $this->sanitizeCharacterProfile($char, $viewerLocale, $viewer);
+                if ($needle !== '' && ! str_contains(mb_strtolower((string) $profile['name']), $needle)) {
+                    continue;
+                }
+                $stat = $stats['character'][$char->id] ?? ['entry_count' => 0, 'latest_star_timestamp' => (int) ($char->current_star_timestamp ?? 0)];
+                $items[] = array_merge($profile, [
+                    'chapter_count' => (int) ($chapterCounts[$char->id] ?? 0),
+                    'entry_count' => (int) $stat['entry_count'],
+                    'latest_star_timestamp' => (int) $stat['latest_star_timestamp'],
+                ]);
+            }
+        }
+
+        if (($filterType === 'all' || $filterType === 'npc') && Schema::hasTable('npcs')) {
+            $npcs = DB::table('npcs')
+                ->where('world_id', $cleanWorldId)
+                ->orderBy('is_dynamic')
+                ->orderBy('id')
+                ->get();
+
+            $npcIds = $npcs->pluck('id')->all();
+            $avatarsByNpc = $this->loadAvatarsGrouped($npcIds);
+            $npcChapterCounts = $this->loadNpcChapterCounts($cleanWorldId);
+
+            foreach ($npcs as $npc) {
+                $stat = $stats['npc'][$npc->id] ?? ['entry_count' => 0, 'latest_star_timestamp' => 0];
+                $latestTs = (int) $stat['latest_star_timestamp'];
+                $profile = $this->sanitizeNpcProfile($npc, $avatarsByNpc[(string) $npc->id] ?? [], $latestTs);
+                if ($needle !== '' && ! str_contains(mb_strtolower((string) $profile['name']), $needle)) {
+                    continue;
+                }
+                $items[] = array_merge($profile, [
+                    'chapter_count' => (int) ($npcChapterCounts[(string) $npc->id] ?? 0),
+                    'entry_count' => (int) $stat['entry_count'],
+                    'latest_star_timestamp' => $latestTs,
+                ]);
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Load a single character or NPC storybook with chronological chapters & cursor-paginated entries.
+     *
+     * @return ?array<string, mixed>
+     */
+    public function getStorybook(
+        string $entityType,
+        string $entityId,
+        string $worldId,
+        string $locale,
+        ?string $chapterId,
+        ?int $afterStarTs,
+        ?string $afterId,
+        int $limit,
+        ?UserContext $viewer,
+    ): ?array {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+        $viewerLocale = SupportedLocales::normalize($locale);
+        $safeLimit = max(1, min(100, $limit));
+
+        $profile = null;
+        $milestones = [];
+
+        if ($entityType === 'character') {
+            $char = PlayerCharacter::query()
+                ->where('world_id', $cleanWorldId)
+                ->where('id', $entityId)
+                ->first();
+            if ($char === null) {
+                return null;
+            }
+            $profile = $this->sanitizeCharacterProfile($char, $viewerLocale, $viewer);
+        } elseif ($entityType === 'npc') {
+            if (! Schema::hasTable('npcs')) {
+                return null;
+            }
+            $npc = DB::table('npcs')
+                ->where('world_id', $cleanWorldId)
+                ->where('id', $entityId)
+                ->first();
+            if ($npc === null) {
+                return null;
+            }
+            $avatars = $this->loadAvatarsGrouped([$entityId])[$entityId] ?? [];
+            $profile = $this->sanitizeNpcProfile($npc, $avatars, null);
+            $milestones = $this->loadNpcMilestones($cleanWorldId, $entityId);
+        } else {
+            return null;
+        }
+
+        $chapters = $this->loadChaptersForEntity($cleanWorldId, $entityType, $entityId, $viewerLocale, $viewer, $profile['avatars'] ?? []);
+        $entriesPage = $this->fetchChronologicalEntries(
+            $cleanWorldId,
+            $entityType,
+            $entityId,
+            $viewerLocale,
+            $chapterId,
+            $afterStarTs,
+            $afterId,
+            $safeLimit,
+        );
+
+        return [
+            'data' => [
+                'profile' => $profile,
+                'chapters' => $chapters,
+                'entries' => $entriesPage['entries'],
+                'milestones' => $milestones,
+            ],
+            'meta' => [
+                'world_id' => $cleanWorldId,
+                'entity_type' => $entityType,
+                'entity_id' => $entityId,
+                'locale' => $viewerLocale,
+                'chapter_id' => $chapterId,
+                'has_more' => $entriesPage['has_more'],
+                'next_cursor' => $entriesPage['next_cursor'],
+            ],
+        ];
+    }
+
+    /**
+     * Rename a chapter belonging to the authenticated player's character.
+     *
+     * @return array{status: int, code?: string, message?: string, data?: array<string, mixed>}
+     */
+    public function renameChapter(
+        string $chapterId,
+        UserContext $user,
+        ?string $title,
+        bool $resetToDefault,
+        string $locale = 'en',
+    ): array {
+        if (! Schema::hasTable('chapters')) {
+            return ['status' => 404, 'code' => 'CHAPTER_NOT_FOUND', 'message' => 'Chapter not found.'];
+        }
+
+        $chapter = Chapter::query()->where('id', $chapterId)->first();
+        if ($chapter === null) {
+            return ['status' => 404, 'code' => 'CHAPTER_NOT_FOUND', 'message' => 'Chapter not found.'];
+        }
+
+        if ($chapter->character_id === null || trim((string) $chapter->character_id) === '') {
+            return ['status' => 403, 'code' => 'FORBIDDEN', 'message' => 'Only chapters belonging to your character can be renamed.'];
+        }
+
+        $ownerSub = PlayerCharacter::query()
+            ->where('id', $chapter->character_id)
+            ->value('user_sub');
+
+        if ($ownerSub === null || (string) $ownerSub !== $user->sub) {
+            return ['status' => 403, 'code' => 'FORBIDDEN', 'message' => 'You do not have permission to rename another adventurer\'s chapter.'];
+        }
+
+        if ($resetToDefault) {
+            $chapter->title_custom = null;
+            $chapter->title_status = trim((string) ($chapter->title_canonical ?? '')) !== '' ? 'generated' : 'pending';
+        } else {
+            $cleanTitle = trim((string) $title);
+            $chapter->title_custom = $cleanTitle;
+            $chapter->title_status = 'custom';
+        }
+        $chapter->updated_at = now('UTC');
+        $chapter->save();
+
+        $viewerLocale = SupportedLocales::normalize($locale);
+
+        return [
+            'status' => 200,
+            'data' => $this->formatChapter($chapter, $viewerLocale, true, 0, null),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function sanitizeCharacterProfile(PlayerCharacter $char, string $viewerLocale, ?UserContext $viewer): array
+    {
+        $vis = is_array($char->visibility_profile) ? $char->visibility_profile : [];
+        $appearance = trim((string) ($vis['appearance_notes'] ?? ''));
+        $translations = is_array($vis['appearance_translations'] ?? null) ? $vis['appearance_translations'] : [];
+        if (isset($translations[$viewerLocale]) && trim((string) $translations[$viewerLocale]) !== '') {
+            $appearance = trim((string) $translations[$viewerLocale]);
+        } elseif ($viewerLocale === 'en' && trim((string) ($vis['appearance_notes_en'] ?? '')) !== '') {
+            $appearance = trim((string) $vis['appearance_notes_en']);
+        }
+        if ($appearance === '') {
+            $appearance = '一般長相';
+        }
+
+        $startTime = is_array($char->starting_star_time)
+            ? StarCalendar::normalize($char->starting_star_time)
+            : StarCalendar::defaultStartTime();
+        $currentTime = is_array($char->current_star_time)
+            ? StarCalendar::normalize($char->current_star_time)
+            : $startTime;
+
+        return [
+            'entity_type' => 'character',
+            'entity_id' => (string) $char->id,
+            'world_id' => (string) ($char->world_id ?: World::DEFAULT_WORLD_ID),
+            'name' => trim((string) $char->name) !== '' ? (string) $char->name : '無名旅人',
+            'race' => (string) ($vis['race'] ?? '人類'),
+            'gender' => (string) ($vis['gender'] ?? '未指定'),
+            'body_type' => (string) ($vis['body_type'] ?? '一般體型'),
+            'appearance_summary' => $appearance,
+            'avatar_url' => null,
+            'starting_star_time' => $startTime,
+            'current_star_time' => $currentTime,
+            'current_star_timestamp' => (int) ($char->current_star_timestamp ?: StarCalendar::toTimestamp($currentTime)),
+            'is_owner' => $viewer !== null && (string) $char->user_sub === $viewer->sub,
+        ];
+    }
+
+    /**
+     * Strictly strip all internal NPC fields (rpg_class, persona_prompt, speaking_style, life_goal,
+     * short_term_goal, surface_persona, anomalies, personality_profile, visual_seed, appearance_seed_prompt,
+     * age_at_spawn, birth_star_timestamp, natural_lifespan_years, expected_death_star_timestamp).
+     *
+     * @param  list<NpcAvatar>  $avatars
+     * @return array<string, mixed>
+     */
+    private function sanitizeNpcProfile(object $npc, array $avatars, ?int $asOfStarTs): array
+    {
+        $sanitizedAvatars = [];
+        $resolvedAvatarUrl = '';
+        $cap = ($asOfStarTs !== null && $asOfStarTs > 0) ? $asOfStarTs : PHP_INT_MAX;
+
+        foreach ($avatars as $av) {
+            $item = [
+                'id' => (string) $av->id,
+                'npc_id' => (string) $av->npc_id,
+                'effective_star_time' => is_array($av->effective_star_time) ? $av->effective_star_time : null,
+                'effective_star_timestamp' => (int) $av->effective_star_timestamp,
+                'image_url' => (string) $av->image_url,
+                'appearance_delta' => $av->appearance_delta !== null ? (string) $av->appearance_delta : null,
+                'trigger_reason' => (string) ($av->trigger_reason ?: 'initial_spawn'),
+            ];
+            $sanitizedAvatars[] = $item;
+            if ((int) $av->effective_star_timestamp <= $cap && (string) $av->image_url !== '') {
+                $resolvedAvatarUrl = (string) $av->image_url;
+            }
+        }
+        if ($resolvedAvatarUrl === '' && $sanitizedAvatars !== []) {
+            $resolvedAvatarUrl = (string) $sanitizedAvatars[0]['image_url'];
+        }
+        if ($resolvedAvatarUrl === '' && trim((string) ($npc->avatar_url ?? '')) !== '') {
+            $resolvedAvatarUrl = trim((string) $npc->avatar_url);
+        }
+
+        return [
+            'entity_type' => 'npc',
+            'entity_id' => (string) $npc->id,
+            'world_id' => (string) ($npc->world_id ?: World::DEFAULT_WORLD_ID),
+            'name' => (string) $npc->name,
+            'race' => (string) ($npc->race ?? '人類'),
+            'appearance_summary' => (string) ($npc->appearance_summary ?? ''),
+            'mobility' => (string) ($npc->mobility ?? 'anchored'),
+            'home_location' => (string) ($npc->home_location ?? ''),
+            'avatar_url' => $resolvedAvatarUrl !== '' ? $resolvedAvatarUrl : null,
+            'avatars' => $sanitizedAvatars,
+            'is_owner' => false,
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $npcAvatars
+     * @return list<array<string, mixed>>
+     */
+    private function loadChaptersForEntity(
+        string $worldId,
+        string $entityType,
+        string $entityId,
+        string $viewerLocale,
+        ?UserContext $viewer,
+        array $npcAvatars,
+    ): array {
+        if (! Schema::hasTable('story_participants') || ! Schema::hasTable('chat_messages')) {
+            return [];
+        }
+
+        $chapterRows = collect();
+        $chapterStats = [];
+        $pastNotesCount = 0;
+        $pastMinTs = null;
+        $pastMaxTs = 0;
+
+        $rows = DB::table('story_participants as sp')
+            ->join('chat_messages as cm', 'cm.id', '=', 'sp.message_id')
+            ->where('sp.world_id', $worldId)
+            ->where('sp.entity_type', $entityType)
+            ->where('sp.entity_id', $entityId)
+            ->select([
+                'cm.chapter_id',
+                DB::raw('COALESCE(sp.star_timestamp, cm.star_timestamp, 0) as star_ts'),
+            ])
+            ->get();
+
+        foreach ($rows as $row) {
+            $cid = $row->chapter_id !== null ? trim((string) $row->chapter_id) : '';
+            $ts = (int) $row->star_ts;
+            if ($cid === '') {
+                $pastNotesCount++;
+                $pastMinTs = $pastMinTs === null ? $ts : min($pastMinTs, $ts);
+                $pastMaxTs = max($pastMaxTs, $ts);
+            } else {
+                if (! isset($chapterStats[$cid])) {
+                    $chapterStats[$cid] = ['count' => 0, 'min_ts' => $ts, 'max_ts' => $ts];
+                }
+                $chapterStats[$cid]['count']++;
+                $chapterStats[$cid]['min_ts'] = min($chapterStats[$cid]['min_ts'], $ts);
+                $chapterStats[$cid]['max_ts'] = max($chapterStats[$cid]['max_ts'], $ts);
+            }
+        }
+
+        if (Schema::hasTable('chapters')) {
+            $chapterIds = array_keys($chapterStats);
+            $query = Chapter::query()->where('world_id', $worldId);
+            if ($entityType === 'character') {
+                $query->where(function ($q) use ($entityId, $chapterIds): void {
+                    $q->where('character_id', $entityId);
+                    if ($chapterIds !== []) {
+                        $q->orWhereIn('id', $chapterIds);
+                    }
+                });
+            } else {
+                if ($chapterIds !== []) {
+                    $query->whereIn('id', $chapterIds);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
+            }
+            $chapterRows = $query
+                ->orderBy('start_star_timestamp')
+                ->orderBy('id')
+                ->get();
+        }
+
+        $ownerSubMap = [];
+        $charIds = $chapterRows->pluck('character_id')->filter()->unique()->values()->all();
+        if ($viewer !== null && $charIds !== []) {
+            $ownerSubMap = PlayerCharacter::query()
+                ->whereIn('id', $charIds)
+                ->pluck('user_sub', 'id')
+                ->all();
+        }
+
+        $formatted = [];
+        if ($pastNotesCount > 0) {
+            $startTs = (int) ($pastMinTs ?? 0);
+            $formatted[] = [
+                'id' => 'past_notes',
+                'world_id' => $worldId,
+                'room_id' => null,
+                'character_id' => $entityType === 'character' ? $entityId : null,
+                'location_id' => null,
+                'location_name' => null,
+                'title' => self::PAST_NOTES_LABELS[$viewerLocale] ?? self::PAST_NOTES_LABELS['en'],
+                'title_canonical' => self::PAST_NOTES_LABELS['en'],
+                'title_custom' => null,
+                'is_custom_title' => false,
+                'is_virtual_past_notes' => true,
+                'can_rename' => false,
+                'start_star_timestamp' => $startTs,
+                'end_star_timestamp' => $pastMaxTs,
+                'start_star_time' => $startTs > 0 ? StarCalendar::fromTimestamp($startTs) : null,
+                'end_star_time' => $pastMaxTs > 0 ? StarCalendar::fromTimestamp($pastMaxTs) : null,
+                'avatar_url' => $this->resolveSanitizedAvatarAt($npcAvatars, $pastMaxTs),
+                'entry_count' => $pastNotesCount,
+            ];
+        }
+
+        foreach ($chapterRows as $ch) {
+            $canRename = $viewer !== null
+                && $ch->character_id !== null
+                && isset($ownerSubMap[$ch->character_id])
+                && (string) $ownerSubMap[$ch->character_id] === $viewer->sub;
+
+            $stat = $chapterStats[$ch->id] ?? ['count' => 0];
+            $avatarAtTs = (int) ($ch->end_star_timestamp ?: $ch->start_star_timestamp);
+            $formatted[] = $this->formatChapter(
+                $ch,
+                $viewerLocale,
+                $canRename,
+                (int) $stat['count'],
+                $this->resolveSanitizedAvatarAt($npcAvatars, $avatarAtTs),
+            );
+        }
+
+        usort($formatted, static function (array $a, array $b): int {
+            $cmp = ((int) $a['start_star_timestamp']) <=> ((int) $b['start_star_timestamp']);
+            if ($cmp !== 0) {
+                return $cmp;
+            }
+            if (! empty($a['is_virtual_past_notes']) && empty($b['is_virtual_past_notes'])) {
+                return -1;
+            }
+            if (empty($a['is_virtual_past_notes']) && ! empty($b['is_virtual_past_notes'])) {
+                return 1;
+            }
+
+            return strcmp((string) $a['id'], (string) $b['id']);
+        });
+
+        return $formatted;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatChapter(
+        Chapter $ch,
+        string $viewerLocale,
+        bool $canRename,
+        int $entryCount,
+        ?string $avatarUrl,
+    ): array {
+        $custom = trim((string) ($ch->title_custom ?? ''));
+        $translations = is_array($ch->title_translations) ? $ch->title_translations : [];
+        $canonical = trim((string) ($ch->title_canonical ?? ''));
+        $locName = trim((string) ($ch->location_name ?? ''));
+
+        $displayTitle = '';
+        if ($custom !== '') {
+            $displayTitle = $custom;
+        } elseif (isset($translations[$viewerLocale]) && trim((string) $translations[$viewerLocale]) !== '') {
+            $displayTitle = trim((string) $translations[$viewerLocale]);
+        } elseif ($canonical !== '') {
+            $displayTitle = $canonical;
+        } else {
+            $prefix = self::UNTITLED_CHAPTER_PREFIX[$viewerLocale] ?? self::UNTITLED_CHAPTER_PREFIX['en'];
+            $displayTitle = $locName !== '' ? "{$prefix} · {$locName}" : $prefix;
+        }
+
+        $startTs = (int) ($ch->start_star_timestamp ?? 0);
+        $endTs = (int) ($ch->end_star_timestamp ?? $startTs);
+
+        return [
+            'id' => (string) $ch->id,
+            'world_id' => (string) $ch->world_id,
+            'room_id' => (string) $ch->room_id,
+            'character_id' => $ch->character_id !== null ? (string) $ch->character_id : null,
+            'location_id' => $ch->location_id !== null ? (string) $ch->location_id : null,
+            'location_name' => $locName !== '' ? $locName : null,
+            'title' => $displayTitle,
+            'title_canonical' => $canonical !== '' ? $canonical : null,
+            'title_custom' => $custom !== '' ? $custom : null,
+            'is_custom_title' => $custom !== '',
+            'is_virtual_past_notes' => false,
+            'can_rename' => $canRename,
+            'start_star_timestamp' => $startTs,
+            'end_star_timestamp' => $endTs,
+            'start_star_time' => $startTs > 0 ? StarCalendar::fromTimestamp($startTs) : null,
+            'end_star_time' => $endTs > 0 ? StarCalendar::fromTimestamp($endTs) : null,
+            'avatar_url' => $avatarUrl,
+            'entry_count' => $entryCount,
+        ];
+    }
+
+    /**
+     * Fetch chronological entries via composite cursor (star_timestamp ASC, message_id ASC).
+     * Strictly NO OFFSET.
+     *
+     * @return array{
+     *     entries: list<array<string, mixed>>,
+     *     has_more: bool,
+     *     next_cursor: ?array{after_star_ts: int, after_id: string}
+     * }
+     */
+    private function fetchChronologicalEntries(
+        string $worldId,
+        string $entityType,
+        string $entityId,
+        string $viewerLocale,
+        ?string $chapterId,
+        ?int $afterStarTs,
+        ?string $afterId,
+        int $limit,
+    ): array {
+        if (! Schema::hasTable('story_participants') || ! Schema::hasTable('chat_messages')) {
+            return ['entries' => [], 'has_more' => false, 'next_cursor' => null];
+        }
+
+        $query = DB::table('story_participants as sp')
+            ->join('chat_messages as cm', 'cm.id', '=', 'sp.message_id')
+            ->where('sp.world_id', $worldId)
+            ->where('sp.entity_type', $entityType)
+            ->where('sp.entity_id', $entityId);
+
+        if ($chapterId === 'past_notes') {
+            $query->whereNull('cm.chapter_id');
+        } elseif ($chapterId !== null && trim($chapterId) !== '') {
+            $query->where('cm.chapter_id', trim($chapterId));
+        }
+
+        if ($afterStarTs !== null && $afterId !== null && trim($afterId) !== '') {
+            $cleanAfterId = trim($afterId);
+            $query->where(static function ($q) use ($afterStarTs, $cleanAfterId): void {
+                $q->where('sp.star_timestamp', '>', $afterStarTs)
+                    ->orWhere(static function ($q2) use ($afterStarTs, $cleanAfterId): void {
+                        $q2->where('sp.star_timestamp', '=', $afterStarTs)
+                            ->where('sp.message_id', '>', $cleanAfterId);
+                    });
+            });
+        } elseif ($afterId !== null && trim($afterId) !== '') {
+            $query->where('sp.message_id', '>', trim($afterId));
+        }
+
+        $rows = $query
+            ->orderBy('sp.star_timestamp')
+            ->orderBy('sp.message_id')
+            ->limit($limit + 1)
+            ->select([
+                'cm.id',
+                'cm.world_id',
+                'cm.room_id',
+                'cm.chapter_id',
+                'cm.sender_type',
+                'cm.entry_type',
+                'cm.sender_id',
+                'cm.sender_name',
+                'cm.character_id',
+                'cm.source_locale',
+                'cm.content',
+                'cm.original_content',
+                'cm.scene_snapshot',
+                'cm.star_timestamp',
+                'cm.created_at',
+                'sp.participant_role',
+                'sp.star_timestamp as participant_star_timestamp',
+            ])
+            ->get();
+
+        $hasMore = $rows->count() > $limit;
+        $sliced = $hasMore ? $rows->slice(0, $limit)->values() : $rows->values();
+
+        if ($sliced->isEmpty()) {
+            return ['entries' => [], 'has_more' => false, 'next_cursor' => null];
+        }
+
+        $messageIds = $sliced->pluck('id')->all();
+        $translationMap = [];
+        if (Schema::hasTable('chat_message_translations')) {
+            $translationMap = ChatMessageTranslation::query()
+                ->whereIn('message_id', $messageIds)
+                ->where('locale', $viewerLocale)
+                ->pluck('translated_content', 'message_id')
+                ->all();
+        }
+
+        // Resolve observer-view real names for player characters (never expose user_sub/email)
+        $charIds = $sliced
+            ->filter(static fn (object $r): bool => $r->sender_type === 'user' && trim((string) ($r->character_id ?? '')) !== '')
+            ->pluck('character_id')
+            ->unique()
+            ->values()
+            ->all();
+        $characterNames = $charIds !== []
+            ? PlayerCharacter::query()->whereIn('id', $charIds)->pluck('name', 'id')->all()
+            : [];
+
+        $npcIds = $sliced
+            ->filter(static fn (object $r): bool => $r->sender_type === 'npc' && trim((string) ($r->sender_id ?? '')) !== '')
+            ->pluck('sender_id')
+            ->unique()
+            ->values()
+            ->all();
+        $avatarsByNpc = $this->loadAvatarsGrouped($npcIds);
+
+        $entries = [];
+        foreach ($sliced as $row) {
+            $snapshot = is_string($row->scene_snapshot)
+                ? (json_decode($row->scene_snapshot, true) ?: null)
+                : (is_array($row->scene_snapshot) ? $row->scene_snapshot : null);
+
+            $starTs = (int) ($row->participant_star_timestamp ?: $row->star_timestamp ?: ($snapshot['star_timestamp'] ?? 0));
+            $avatarUrl = null;
+            if ($row->sender_type === 'npc' && isset($avatarsByNpc[(string) $row->sender_id])) {
+                $avatarUrl = $this->resolveSanitizedAvatarAt(
+                    array_map(static fn (NpcAvatar $a): array => [
+                        'effective_star_timestamp' => (int) $a->effective_star_timestamp,
+                        'image_url' => (string) $a->image_url,
+                    ], $avatarsByNpc[(string) $row->sender_id]),
+                    $starTs,
+                );
+            }
+
+            $model = new ChatMessage([
+                'id' => (string) $row->id,
+                'world_id' => (string) ($row->world_id ?: $worldId),
+                'room_id' => (string) $row->room_id,
+                'chapter_id' => $row->chapter_id,
+                'sender_type' => (string) $row->sender_type,
+                'entry_type' => (string) ($row->entry_type ?: 'dialogue'),
+                'sender_id' => (string) $row->sender_id,
+                'sender_name' => $row->sender_name,
+                'character_id' => $row->character_id,
+                'source_locale' => (string) ($row->source_locale ?: 'en'),
+                'content' => (string) $row->content,
+                'original_content' => $row->original_content,
+                'scene_snapshot' => $snapshot,
+                'star_timestamp' => $starTs,
+                'created_at' => $row->created_at,
+            ]);
+
+            $contract = $model->toContractArray(
+                $viewerLocale,
+                isset($translationMap[$row->id]) ? (string) $translationMap[$row->id] : null,
+                $avatarUrl,
+            );
+
+            $senderName = $contract['sender_name'];
+            if ($row->sender_type === 'user' && $row->character_id !== null && isset($characterNames[$row->character_id])) {
+                $realName = trim((string) $characterNames[$row->character_id]);
+                if ($realName !== '') {
+                    $senderName = $realName;
+                }
+            }
+
+            $beatType = is_array($snapshot) && isset($snapshot['beat_type']) ? (string) $snapshot['beat_type'] : null;
+            $entryType = trim((string) ($row->entry_type ?? ''));
+            if ($entryType === '') {
+                $entryType = $row->sender_type === 'narrator'
+                    ? 'narration'
+                    : ($beatType === 'action_only' ? 'action' : 'dialogue');
+            }
+
+            $locationName = is_array($snapshot) && isset($snapshot['location']) ? (string) $snapshot['location'] : null;
+            $locationStatus = is_array($snapshot) && isset($snapshot['location_status_label']) && $snapshot['location_status_label'] !== ''
+                ? (string) $snapshot['location_status_label']
+                : null;
+
+            $safeSenderId = $contract['sender_id'];
+            if ($row->sender_type === 'user') {
+                $safeSenderId = ($row->character_id !== null && trim((string) $row->character_id) !== '')
+                    ? (string) $row->character_id
+                    : 'traveler';
+            }
+
+            $entries[] = [
+                'id' => (string) $row->id,
+                'chapter_id' => $row->chapter_id !== null ? (string) $row->chapter_id : null,
+                'entry_type' => $entryType,
+                'beat_type' => $beatType,
+                'participant_role' => (string) ($row->participant_role ?: 'present'),
+                'sender_type' => $contract['sender_type'],
+                'sender_id' => $safeSenderId,
+                'sender_name' => $senderName,
+                'sender_avatar_url' => $contract['sender_avatar_url'],
+                'content' => $contract['content'],
+                'source_locale' => $contract['source_locale'],
+                'original_content' => $contract['original_content'],
+                'canonical_content' => $contract['canonical_content'],
+                'locale' => $contract['locale'],
+                'is_translated' => $contract['is_translated'],
+                'translation_pending' => $contract['translation_pending'],
+                'star_timestamp' => $starTs,
+                'star_time' => $starTs > 0 ? StarCalendar::fromTimestamp($starTs) : ($snapshot['star_time'] ?? null),
+                'location_name' => $locationName,
+                'location_status' => $locationStatus,
+                'created_at' => $contract['created_at'],
+            ];
+        }
+
+        $last = $entries[count($entries) - 1];
+        $nextCursor = $hasMore
+            ? [
+                'after_star_ts' => (int) $last['star_timestamp'],
+                'after_id' => (string) $last['id'],
+            ]
+            : null;
+
+        return [
+            'entries' => $entries,
+            'has_more' => $hasMore,
+            'next_cursor' => $nextCursor,
+        ];
+    }
+
+    /**
+     * Load sanitized chronological milestones for an NPC storybook:
+     * - Public acquaintance / knowledge milestones (with observer-resolved real character name)
+     * - Major world events witnessed by this NPC (from world_entity_states where is_major_event = true)
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function loadNpcMilestones(string $worldId, string $npcId): array
+    {
+        $milestones = [];
+
+        if (Schema::hasTable('npc_character_knowledge')) {
+            $facts = NpcCharacterKnowledge::query()
+                ->where('world_id', $worldId)
+                ->where('npc_id', $npcId)
+                ->orderBy('learned_star_timestamp')
+                ->orderBy('id')
+                ->limit(50)
+                ->get();
+
+            $targetCharIds = $facts->pluck('target_character_id')->filter()->unique()->values()->all();
+            $charNames = $targetCharIds !== []
+                ? PlayerCharacter::query()->whereIn('id', $targetCharIds)->pluck('name', 'id')->all()
+                : [];
+
+            foreach ($facts as $f) {
+                $starTs = (int) ($f->learned_star_timestamp ?? 0);
+                $milestones[] = [
+                    'id' => (string) $f->id,
+                    'kind' => 'knowledge',
+                    'fact_category' => (string) $f->fact_category,
+                    'summary' => (string) $f->fact_content,
+                    'target_character_id' => (string) $f->target_character_id,
+                    'target_character_name' => (string) ($charNames[$f->target_character_id] ?? $f->source_actor_name ?: '無名旅人'),
+                    'source_type' => (string) $f->source_type,
+                    'is_suspected' => (bool) $f->is_suspected,
+                    'star_timestamp' => $starTs,
+                    'star_time' => is_array($f->learned_star_time)
+                        ? $f->learned_star_time
+                        : ($starTs > 0 ? StarCalendar::fromTimestamp($starTs) : null),
+                ];
+            }
+        }
+
+        if (Schema::hasTable('world_entity_states')) {
+            $majorStates = WorldEntityState::query()
+                ->where('world_id', $worldId)
+                ->where('is_major_event', true)
+                ->where(static function ($q) use ($npcId): void {
+                    $q->where(static function ($q2) use ($npcId): void {
+                        $q2->where('entity_type', 'npc')->where('entity_id', $npcId);
+                    })->orWhere('entity_type', 'location');
+                })
+                ->orderBy('effective_star_timestamp')
+                ->orderBy('id')
+                ->limit(30)
+                ->get();
+
+            foreach ($majorStates as $st) {
+                $starTs = (int) ($st->effective_star_timestamp ?? 0);
+                $summary = trim((string) ($st->summary_original ?: $st->summary_en ?: ''));
+                if ($summary === '') {
+                    continue;
+                }
+                $milestones[] = [
+                    'id' => (string) $st->id,
+                    'kind' => 'world_event',
+                    'entity_type' => (string) $st->entity_type,
+                    'entity_id' => (string) $st->entity_id,
+                    'status' => (string) $st->status,
+                    'summary' => $summary,
+                    'star_timestamp' => $starTs,
+                    'star_time' => is_array($st->effective_star_time)
+                        ? $st->effective_star_time
+                        : ($starTs > 0 ? StarCalendar::fromTimestamp($starTs) : null),
+                ];
+            }
+        }
+
+        usort($milestones, static function (array $a, array $b): int {
+            $cmp = ((int) $a['star_timestamp']) <=> ((int) $b['star_timestamp']);
+
+            return $cmp !== 0 ? $cmp : strcmp((string) $a['id'], (string) $b['id']);
+        });
+
+        return $milestones;
+    }
+
+    /**
+     * @return array{
+     *     character: array<string, array{entry_count: int, latest_star_timestamp: int}>,
+     *     npc: array<string, array{entry_count: int, latest_star_timestamp: int}>
+     * }
+     */
+    private function loadParticipantStats(string $worldId): array
+    {
+        $out = ['character' => [], 'npc' => []];
+        if (! Schema::hasTable('story_participants')) {
+            return $out;
+        }
+
+        $rows = DB::table('story_participants')
+            ->where('world_id', $worldId)
+            ->select([
+                'entity_type',
+                'entity_id',
+                DB::raw('COUNT(*) as entry_count'),
+                DB::raw('MAX(star_timestamp) as latest_star_timestamp'),
+            ])
+            ->groupBy('entity_type', 'entity_id')
+            ->get();
+
+        foreach ($rows as $row) {
+            $type = (string) $row->entity_type;
+            if (! isset($out[$type])) {
+                continue;
+            }
+            $out[$type][(string) $row->entity_id] = [
+                'entry_count' => (int) $row->entry_count,
+                'latest_star_timestamp' => (int) ($row->latest_star_timestamp ?? 0),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function loadCharacterChapterCounts(string $worldId): array
+    {
+        if (! Schema::hasTable('chapters')) {
+            return [];
+        }
+
+        return DB::table('chapters')
+            ->where('world_id', $worldId)
+            ->whereNotNull('character_id')
+            ->select(['character_id', DB::raw('COUNT(*) as cnt')])
+            ->groupBy('character_id')
+            ->pluck('cnt', 'character_id')
+            ->map(static fn (mixed $v): int => (int) $v)
+            ->all();
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function loadNpcChapterCounts(string $worldId): array
+    {
+        if (! Schema::hasTable('story_participants') || ! Schema::hasTable('chat_messages')) {
+            return [];
+        }
+
+        return DB::table('story_participants as sp')
+            ->join('chat_messages as cm', 'cm.id', '=', 'sp.message_id')
+            ->where('sp.world_id', $worldId)
+            ->where('sp.entity_type', 'npc')
+            ->whereNotNull('cm.chapter_id')
+            ->select(['sp.entity_id', DB::raw('COUNT(DISTINCT cm.chapter_id) as cnt')])
+            ->groupBy('sp.entity_id')
+            ->pluck('cnt', 'entity_id')
+            ->map(static fn (mixed $v): int => (int) $v)
+            ->all();
+    }
+
+    /**
+     * @param  list<string>  $npcIds
+     * @return array<string, list<NpcAvatar>>
+     */
+    private function loadAvatarsGrouped(array $npcIds): array
+    {
+        if ($npcIds === [] || ! Schema::hasTable('npc_avatars')) {
+            return [];
+        }
+
+        $rows = NpcAvatar::query()
+            ->whereIn('npc_id', $npcIds)
+            ->orderBy('effective_star_timestamp')
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get();
+
+        $grouped = [];
+        foreach ($rows as $row) {
+            $grouped[(string) $row->npc_id][] = $row;
+        }
+
+        return $grouped;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $avatars
+     */
+    private function resolveSanitizedAvatarAt(array $avatars, int $asOfStarTs): ?string
+    {
+        if ($avatars === []) {
+            return null;
+        }
+        $cap = $asOfStarTs > 0 ? $asOfStarTs : 0;
+        $best = null;
+        foreach ($avatars as $av) {
+            if ((int) ($av['effective_star_timestamp'] ?? 0) <= $cap) {
+                $best = (string) ($av['image_url'] ?? '');
+            }
+        }
+        if ($best !== null && $best !== '') {
+            return $best;
+        }
+
+        $first = (string) ($avatars[0]['image_url'] ?? '');
+
+        return $first !== '' ? $first : null;
+    }
+}
