@@ -55,7 +55,7 @@ final class LlmProviderSeeder extends Seeder
                 'base_url' => null,
                 'base_url_env' => 'OLLAMA_BASE_URL',
                 'api_key_env' => null,
-                'model' => 'qwen3:14b',
+                'model' => 'qwen3:8b',
                 'sort_order' => 30,
                 'is_enabled' => true,
                 'timeout_sec' => 150,
