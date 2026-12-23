@@ -268,4 +268,46 @@ final class WorldPackTest extends TestCase
             ],
         ];
     }
+
+    public function test_creature_races_are_seeded_and_excluded_from_player_character_creation(): void
+    {
+        foreach (['entity_kind', 'can_speak', 'active_time_slots', 'active_until_star_timestamp'] as $col) {
+            $this->assertTrue(Schema::hasColumn('npcs', $col), "Expected {$col} column on npcs");
+        }
+
+        $showRes = $this->getJson('/v1/worlds/world_medieval')->assertOk();
+        $races = $showRes->json('data.races');
+        $byKey = collect($races)->keyBy('key');
+
+        $this->assertTrue((bool) ($byKey->get('human')['playable'] ?? false));
+        $this->assertSame('sentient', $byKey->get('human')['entity_kind'] ?? null);
+
+        foreach (['beast' => '野獸', 'dog' => '狗', 'horse' => '馬'] as $key => $label) {
+            $entry = $byKey->get($key);
+            $this->assertNotNull($entry, "Expected creature race {$key} in world_medieval");
+            $this->assertSame($label, $entry['label']);
+            $this->assertFalse((bool) ($entry['playable'] ?? true));
+            $this->assertSame('creature', $entry['entity_kind'] ?? null);
+        }
+
+        $policy = app(\App\Modules\PlayerIdentity\Services\PlayerCharacterService::class)
+            ->resolveCreationPolicy('world_medieval');
+        $this->assertContains('人類', $policy['races']);
+        $this->assertContains('精靈', $policy['races']);
+        $this->assertNotContains('狗', $policy['races']);
+        $this->assertNotContains('馬', $policy['races']);
+        $this->assertNotContains('野獸', $policy['races']);
+
+        $headers = ['X-User-Sub' => 'creature-guard-user', 'X-User-Name' => 'Tester'];
+        $this->postJson('/v1/characters', [
+            'world_id' => 'world_medieval',
+            'age' => 22,
+            'starting_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 8, 'minute' => 0],
+            'visibility_profile' => [
+                'race' => '狗',
+                'body_type' => '一般體型',
+                'appearance_template' => 'ordinary',
+            ],
+        ], $headers)->assertStatus(422);
+    }
 }
