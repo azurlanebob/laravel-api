@@ -639,6 +639,10 @@ final class PlayerCharacterService
                 $visibility = $this->normalizeWhitelistedVisibility($rawVis, $policy);
                 $appearanceTemplate = $visibility['appearance_template'];
                 $identityCard = $this->defaultIdentityCard($startTime, $policy['default_origin_label']);
+                $startingLocation = $this->resolveStartingLocation(
+                    isset($input['starting_location']) && is_string($input['starting_location']) ? $input['starting_location'] : null,
+                    $cleanWorldId,
+                );
 
                 $history = [
                     [
@@ -655,6 +659,7 @@ final class PlayerCharacterService
                 $character = DB::transaction(function () use (
                     $userSub,
                     $cleanWorldId,
+                    $startingLocation,
                     $shouldActivate,
                     $policy,
                     $appearanceTemplate,
@@ -677,6 +682,7 @@ final class PlayerCharacterService
                         'id' => strtoupper((string) Str::ulid()),
                         'user_sub' => $userSub,
                         'world_id' => $cleanWorldId,
+                        'starting_location' => $startingLocation,
                         'name' => $policy['default_actor_label'],
                         'is_active' => $shouldActivate,
                         'appearance_template' => $appearanceTemplate,
@@ -1011,6 +1017,7 @@ final class PlayerCharacterService
             'id' => strtoupper((string) Str::ulid()),
             'user_sub' => $userSub,
             'world_id' => $policy['world_id'],
+            'starting_location' => $this->resolveStartingLocation(null, $policy['world_id']),
             'name' => $policy['default_actor_label'],
             'is_active' => true,
             'appearance_template' => $policy['default_appearance_template'],
@@ -1329,9 +1336,15 @@ final class PlayerCharacterService
                     ];
                 }
 
+                $startingLocation = $this->resolveStartingLocation(
+                    isset($input['starting_location']) && is_string($input['starting_location']) ? $input['starting_location'] : null,
+                    $cleanWorldId,
+                );
+
                 $character = DB::transaction(function () use (
                     $userSub,
                     $cleanWorldId,
+                    $startingLocation,
                     $shouldActivate,
                     $storedName,
                     $preview,
@@ -1373,6 +1386,7 @@ final class PlayerCharacterService
                         'id' => strtoupper((string) Str::ulid()),
                         'user_sub' => $userSub,
                         'world_id' => $cleanWorldId,
+                        'starting_location' => $startingLocation,
                         'name' => $storedName,
                         'is_active' => $shouldActivate,
                         'appearance_template' => 'custom',
@@ -1408,6 +1422,51 @@ final class PlayerCharacterService
                 return $this->enrichCharactersWithAssets([$character->toContractArray()], $cleanWorldId)[0];
             },
         );
+    }
+
+    private function resolveStartingLocation(?string $raw, string $worldId): string
+    {
+        $pack = $this->worldPacks?->getInternalWorldPack($worldId);
+        $defaultLocation = trim((string) ($pack['genre_rules']['default_scene']['location'] ?? '港邊酒館'));
+        if ($defaultLocation === '') {
+            $defaultLocation = '港邊酒館';
+        }
+
+        $candidate = trim((string) ($raw ?? ''));
+        if ($candidate === '') {
+            return $defaultLocation;
+        }
+
+        if ($this->containsForbiddenConcept($candidate, $pack)) {
+            throw ValidationException::withMessages([
+                'starting_location' => ['起始場景包含不符合當前世界觀的概念，請改用符合中世紀奇幻世界的地點名稱。'],
+            ]);
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('locations')) {
+            $locations = \App\Modules\World\Models\Location::query()
+                ->where('world_id', $worldId)
+                ->get(['id', 'name', 'canonical_name', 'aliases']);
+
+            $lower = mb_strtolower($candidate);
+            foreach ($locations as $loc) {
+                if (
+                    mb_strtolower((string) $loc->id) === $lower
+                    || mb_strtolower((string) $loc->name) === $lower
+                    || mb_strtolower((string) $loc->canonical_name) === $lower
+                ) {
+                    return (string) $loc->name;
+                }
+                $aliases = is_array($loc->aliases) ? $loc->aliases : [];
+                foreach ($aliases as $alias) {
+                    if (is_string($alias) && mb_strtolower(trim($alias)) === $lower) {
+                        return (string) $loc->name;
+                    }
+                }
+            }
+        }
+
+        return mb_substr($candidate, 0, 120);
     }
 
     private function previewCacheKey(string $userSub, string $token): string

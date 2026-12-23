@@ -112,6 +112,7 @@ final class CharacterController
 
         $rules = [
             'world_id' => ['sometimes', 'string', 'max:64'],
+            'starting_location' => ['sometimes', 'nullable', 'string', 'max:120'],
             'activate' => ['sometimes', 'boolean'],
             'preview_token' => ['sometimes', 'string', 'max:120'],
             'age' => ['required', 'integer', 'min:1'],

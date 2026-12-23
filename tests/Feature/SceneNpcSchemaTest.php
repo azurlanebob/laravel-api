@@ -64,7 +64,7 @@ final class SceneNpcSchemaTest extends TestCase
 
         $knight = DB::table('npcs')->where('id', 'npc-knight')->first();
         $this->assertNotNull($knight);
-        $this->assertSame('companion', $knight->mobility);
+        $this->assertSame('anchored', $knight->mobility);
         $this->assertSame('港邊酒館', $knight->home_location);
 
         $roomNpcs = DB::table('room_npcs')->where('room_id', 'tavern-1')->orderBy('npc_id')->get();

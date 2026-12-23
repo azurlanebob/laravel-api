@@ -184,7 +184,7 @@
         "persona_prompt": "冷靜敏銳的流浪劍士，話不多但觀察力極強，對天氣與異象格外警覺。",
         "speaking_style": "簡短沉穩、略帶防備",
         "life_goal": "追尋失落的符文劍術傳承並守護無辜旅人免受暗影侵擾",
-        "mobility": "companion",
+        "mobility": "anchored",
         "home_location": "港邊酒館",
         "appearance_summary": "身披深藍旅袍、腰佩微光符文長劍的半精靈劍士",
         "appearance_seed_prompt": "realistic medieval photograph portrait of a stoic half-elf male wandering swordsman, softly pointed ears, dark tousled hair, sharp grey eyes, deep blue wool traveling cloak over worn leather armor, rune-etched longsword hilt visible",

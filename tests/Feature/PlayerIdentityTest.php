@@ -324,4 +324,33 @@ final class PlayerIdentityTest extends TestCase
             ],
         ], $headers)->assertStatus(422);
     }
+
+    public function test_character_creation_supports_optional_starting_location_with_tavern_fallback(): void
+    {
+        $headers = ['X-User-Sub' => 'user-start-loc', 'X-User-Name' => 'LocTester'];
+
+        // 1. Omitting starting_location defaults to 港邊酒館
+        $this->postJson('/v1/characters', [
+            'age' => 20,
+            'starting_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 8, 'minute' => 0],
+        ], $headers)
+            ->assertCreated()
+            ->assertJsonPath('data.starting_location', '港邊酒館');
+
+        // 2. Selecting a custom medieval location persists it
+        $this->postJson('/v1/characters', [
+            'age' => 16,
+            'starting_location' => '森林部落帳篷',
+            'starting_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 8, 'minute' => 0],
+        ], $headers)
+            ->assertCreated()
+            ->assertJsonPath('data.starting_location', '森林部落帳篷');
+
+        // 3. Forbidden sci-fi concept in starting_location is rejected with 422
+        $this->postJson('/v1/characters', [
+            'age' => 20,
+            'starting_location' => '太空船艦橋',
+            'starting_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 8, 'minute' => 0],
+        ], $headers)->assertStatus(422);
+    }
 }
