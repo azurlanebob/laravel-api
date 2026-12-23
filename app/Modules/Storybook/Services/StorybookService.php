@@ -110,13 +110,14 @@ final class StorybookService
 
             $npcIds = $npcs->pluck('id')->all();
             $avatarsByNpc = $this->loadAvatarsGrouped($npcIds);
+        $npcLocalizedNames = $this->loadLocalizedNpcNames($npcIds, $viewerLocale);
             $npcChapterCounts = $this->loadNpcChapterCounts($cleanWorldId);
 
             foreach ($npcs as $npc) {
                 $stat = $stats['npc'][$npc->id] ?? ['entry_count' => 0, 'latest_star_timestamp' => 0];
                 $latestTs = (int) $stat['latest_star_timestamp'];
-                $profile = $this->sanitizeNpcProfile($npc, $avatarsByNpc[(string) $npc->id] ?? [], $latestTs);
-                if ($needle !== '' && ! str_contains(mb_strtolower((string) $profile['name']), $needle)) {
+                $profile = $this->sanitizeNpcProfile($npc, $avatarsByNpc[(string) $npc->id] ?? [], $latestTs, $viewerLocale);
+                if ($needle !== '' && ! $this->matchesNpcSearchNeedle($profile, $needle)) {
                     continue;
                 }
                 $items[] = array_merge($profile, [
@@ -174,7 +175,7 @@ final class StorybookService
                 return null;
             }
             $avatars = $this->loadAvatarsGrouped([$entityId])[$entityId] ?? [];
-            $profile = $this->sanitizeNpcProfile($npc, $avatars, null);
+            $profile = $this->sanitizeNpcProfile($npc, $avatars, null, $viewerLocale);
             $milestones = $this->loadNpcMilestones($cleanWorldId, $entityId);
         } else {
             return null;
@@ -312,7 +313,7 @@ final class StorybookService
      * @param  list<NpcAvatar>  $avatars
      * @return array<string, mixed>
      */
-    private function sanitizeNpcProfile(object $npc, array $avatars, ?int $asOfStarTs): array
+    private function sanitizeNpcProfile(object $npc, array $avatars, ?int $asOfStarTs, string $viewerLocale = 'en'): array
     {
         $sanitizedAvatars = [];
         $resolvedAvatarUrl = '';
@@ -340,11 +341,22 @@ final class StorybookService
             $resolvedAvatarUrl = trim((string) $npc->avatar_url);
         }
 
+        $translations = $this->decodeTranslationsMap($npc->translations ?? null);
+        $canonicalName = trim((string) ($npc->canonical_name ?? ''));
+        $resolvedName = $this->resolveLocalizedNpcName(
+            (string) $npc->name,
+            $canonicalName,
+            $translations,
+            $viewerLocale,
+        );
+
         return [
             'entity_type' => 'npc',
             'entity_id' => (string) $npc->id,
             'world_id' => (string) ($npc->world_id ?: World::DEFAULT_WORLD_ID),
-            'name' => (string) $npc->name,
+            'name' => $resolvedName,
+            'canonical_name' => $canonicalName !== '' ? $canonicalName : null,
+            'translations' => $translations !== [] ? $translations : null,
             'race' => (string) ($npc->race ?? '人類'),
             'appearance_summary' => (string) ($npc->appearance_summary ?? ''),
             'mobility' => (string) ($npc->mobility ?? 'anchored'),
@@ -353,6 +365,96 @@ final class StorybookService
             'avatars' => $sanitizedAvatars,
             'is_owner' => false,
         ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function decodeTranslationsMap(mixed $raw): array
+    {
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        }
+        if (! is_array($raw)) {
+            return [];
+        }
+        $out = [];
+        foreach ($raw as $loc => $val) {
+            if (! is_string($loc) || ! is_string($val)) {
+                continue;
+            }
+            $trimmed = trim($val);
+            if ($trimmed !== '') {
+                $out[SupportedLocales::normalize($loc)] = $trimmed;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, string>  $translations
+     */
+    private function resolveLocalizedNpcName(string $fallbackName, string $canonicalName, array $translations, string $viewerLocale): string
+    {
+        $norm = SupportedLocales::normalize($viewerLocale);
+        if (isset($translations[$norm]) && trim($translations[$norm]) !== '') {
+            return trim($translations[$norm]);
+        }
+        if ($norm === 'en' && trim($canonicalName) !== '') {
+            return trim($canonicalName);
+        }
+        $cleanFallback = trim($fallbackName);
+
+        return $cleanFallback !== '' ? $cleanFallback : trim($canonicalName);
+    }
+
+    /**
+     * @param  array<string, mixed>  $profile
+     */
+    private function matchesNpcSearchNeedle(array $profile, string $needle): bool
+    {
+        if (str_contains(mb_strtolower((string) ($profile['name'] ?? '')), $needle)) {
+            return true;
+        }
+        if (str_contains(mb_strtolower((string) ($profile['canonical_name'] ?? '')), $needle)) {
+            return true;
+        }
+        $translations = is_array($profile['translations'] ?? null) ? $profile['translations'] : [];
+        foreach ($translations as $label) {
+            if (is_string($label) && str_contains(mb_strtolower($label), $needle)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  list<string>  $npcIds
+     * @return array<string, string>
+     */
+    private function loadLocalizedNpcNames(array $npcIds, string $viewerLocale): array
+    {
+        if ($npcIds === [] || ! Schema::hasTable('npcs')) {
+            return [];
+        }
+        $cols = ['id', 'name'];
+        if (Schema::hasColumn('npcs', 'canonical_name')) {
+            $cols[] = 'canonical_name';
+        }
+        if (Schema::hasColumn('npcs', 'translations')) {
+            $cols[] = 'translations';
+        }
+        $out = [];
+        foreach (DB::table('npcs')->whereIn('id', $npcIds)->get($cols) as $row) {
+            $translations = $this->decodeTranslationsMap($row->translations ?? null);
+            $canonical = trim((string) ($row->canonical_name ?? ''));
+            $out[(string) $row->id] = $this->resolveLocalizedNpcName((string) $row->name, $canonical, $translations, $viewerLocale);
+        }
+
+        return $out;
     }
 
     /**
@@ -658,6 +760,7 @@ final class StorybookService
             ->values()
             ->all();
         $avatarsByNpc = $this->loadAvatarsGrouped($npcIds);
+        $npcLocalizedNames = $this->loadLocalizedNpcNames($npcIds, $viewerLocale);
 
         $entries = [];
         foreach ($sliced as $row) {
@@ -707,6 +810,8 @@ final class StorybookService
                 if ($realName !== '') {
                     $senderName = $realName;
                 }
+            } elseif ($row->sender_type === 'npc' && isset($npcLocalizedNames[(string) $row->sender_id])) {
+                $senderName = $npcLocalizedNames[(string) $row->sender_id];
             }
 
             $beatType = is_array($snapshot) && isset($snapshot['beat_type']) ? (string) $snapshot['beat_type'] : null;

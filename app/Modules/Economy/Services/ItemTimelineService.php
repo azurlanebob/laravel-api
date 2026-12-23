@@ -171,7 +171,7 @@ final class ItemTimelineService
         }
 
         $charLabels = $this->loadCharacterPublicLabels(array_keys($holderIds['character']));
-        $npcLabels = $this->loadNpcPublicLabels(array_keys($holderIds['npc']));
+        $npcLabels = $this->loadNpcPublicLabels(array_keys($holderIds['npc']), $viewerLocale);
         $locLabels = $this->loadLocationPublicLabels($resolvedWorldId, array_keys($holderIds['location']), $viewerLocale);
 
         $timelineEntries = [];
@@ -380,19 +380,39 @@ final class ItemTimelineService
      * @param  list<string>  $ids
      * @return array<string, string>
      */
-    private function loadNpcPublicLabels(array $ids): array
+    private function loadNpcPublicLabels(array $ids, string $locale = 'en'): array
     {
         if ($ids === [] || ! Schema::hasTable('npcs')) {
             return [];
         }
+        $viewerLocale = SupportedLocales::normalize($locale);
+        $cols = ['id', 'name', 'appearance_summary'];
+        if (Schema::hasColumn('npcs', 'canonical_name')) {
+            $cols[] = 'canonical_name';
+        }
+        if (Schema::hasColumn('npcs', 'translations')) {
+            $cols[] = 'translations';
+        }
 
         return DB::table('npcs')
             ->whereIn('id', $ids)
-            ->get(['id', 'name', 'appearance_summary'])
-            ->mapWithKeys(static function (object $row): array {
-                $name = trim((string) ($row->name ?? ''));
+            ->get($cols)
+            ->mapWithKeys(static function (object $row) use ($viewerLocale): array {
+                $translationsRaw = $row->translations ?? null;
+                $translations = is_string($translationsRaw)
+                    ? (json_decode($translationsRaw, true) ?: [])
+                    : (is_array($translationsRaw) ? $translationsRaw : []);
+                $canonical = trim((string) ($row->canonical_name ?? ''));
+                $name = '';
+                if (isset($translations[$viewerLocale]) && is_string($translations[$viewerLocale]) && trim($translations[$viewerLocale]) !== '') {
+                    $name = trim($translations[$viewerLocale]);
+                } elseif ($viewerLocale === 'en' && $canonical !== '') {
+                    $name = $canonical;
+                } else {
+                    $name = trim((string) ($row->name ?? ''));
+                }
                 if ($name === '') {
-                    $name = trim((string) ($row->appearance_summary ?? '神秘旅人'));
+                    $name = $canonical !== '' ? $canonical : trim((string) ($row->appearance_summary ?? '神秘旅人'));
                 }
 
                 return [(string) $row->id => $name];
