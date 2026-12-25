@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\PlayerIdentity\Http\Controllers;
 
 use App\Modules\PlayerIdentity\Exceptions\CreationParserUnavailableException;
+use App\Modules\PlayerIdentity\Exceptions\SuspectedEntryResolutionException;
 use App\Modules\PlayerIdentity\Services\PlayerCharacterService;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
 use App\Modules\PlayerIdentity\Support\UserContextResolver;
@@ -182,5 +183,35 @@ final class CharacterController
         return response()->json([
             'data' => $this->service->activateCharacter($user->sub, $id),
         ]);
+    }
+
+    public function resolveSuspectedEntry(Request $request, string $id): JsonResponse
+    {
+        $user = $this->userResolver->resolve($request);
+        if ($user === null) {
+            return response()->json(['message' => 'Authentication required.'], 401);
+        }
+
+        $validated = $request->validate([
+            'section' => [
+                'required',
+                'string',
+                Rule::in(['visible_equipment', 'names', 'origins', 'titles', 'skills', 'passives', 'items']),
+            ],
+            'value' => ['required', 'string', 'min:1', 'max:255'],
+            'action' => ['required', 'string', Rule::in(['keep', 'delete'])],
+        ]);
+
+        try {
+            $updated = $this->service->resolveSuspectedEntry($user->sub, $id, $validated);
+        } catch (SuspectedEntryResolutionException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'code' => $e->errorCode,
+                'character_id' => $id,
+            ], $e->httpStatus);
+        }
+
+        return response()->json(['data' => $updated]);
     }
 }
