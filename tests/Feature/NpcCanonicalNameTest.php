@@ -38,14 +38,32 @@ final class NpcCanonicalNameTest extends TestCase
         $world = DB::table('worlds')->where('id', 'world_medieval')->first();
         $this->assertNotNull($world);
         $rules = json_decode((string) $world->genre_rules, true);
-        $this->assertIsArray($rules['default_npcs'] ?? null);
+        $this->assertArrayNotHasKey('default_npcs', $rules);
+        $this->assertIsArray($rules['initial_residents'] ?? null);
+        $this->assertContains('虎式坦克', $rules['forbidden_concepts'] ?? []);
         $byId = [];
-        foreach ($rules['default_npcs'] as $npc) {
+        foreach ($rules['initial_residents'] as $npc) {
             $byId[$npc['id']] = $npc;
         }
         $this->assertSame('Innkeeper · Irene', $byId['npc-innkeeper']['canonical_name'] ?? null);
         $this->assertSame('Wandering Blade · Raine', $byId['npc-knight']['canonical_name'] ?? null);
         $this->assertSame('Wandering Blade · Raine', $byId['npc-knight']['translations']['en'] ?? null);
+
+        $innState = DB::table('world_entity_states')
+            ->where('world_id', 'world_medieval')
+            ->where('entity_type', 'npc')
+            ->where('entity_id', 'npc-innkeeper')
+            ->first();
+        $this->assertNotNull($innState);
+        $this->assertSame('present', $innState->status);
+
+        $knightState = DB::table('world_entity_states')
+            ->where('world_id', 'world_medieval')
+            ->where('entity_type', 'npc')
+            ->where('entity_id', 'npc-knight')
+            ->first();
+        $this->assertNotNull($knightState);
+        $this->assertSame('present', $knightState->status);
     }
 
     public function test_storybook_projects_localized_npc_names_and_searches_across_locales(): void
