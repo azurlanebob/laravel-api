@@ -33,9 +33,10 @@ final class SceneNpcSchemaTest extends TestCase
             'spawned_room_id',
         ]));
 
-        $this->assertTrue(Schema::hasColumns('npc_avatars', [
+        $this->assertTrue(Schema::hasColumns('actor_avatars', [
             'id',
-            'npc_id',
+            'actor_type',
+            'actor_id',
             'effective_star_time',
             'effective_star_timestamp',
             'image_url',
@@ -77,9 +78,10 @@ final class SceneNpcSchemaTest extends TestCase
         $this->assertNotEmpty($innkeeper->appearance_seed_prompt);
         $this->assertNotNull($innkeeper->visual_seed);
 
-        $avatars = DB::table('npc_avatars')->orderBy('id')->get();
+        $avatars = DB::table('actor_avatars')->orderBy('id')->get();
         $this->assertCount(2, $avatars);
-        $this->assertSame('npc-innkeeper', $avatars[0]->npc_id);
+        $this->assertSame('npc', $avatars[0]->actor_type);
+        $this->assertSame('npc-innkeeper', $avatars[0]->actor_id);
         $this->assertSame(0, (int) $avatars[0]->effective_star_timestamp);
         $this->assertSame('initial_spawn', $avatars[0]->trigger_reason);
     }

@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\ChatHotPath\Repositories;
 
 use App\Modules\ChatHotPath\Contracts\MessageRepositoryInterface;
+use App\Modules\ChatHotPath\Models\ActorAvatar;
 use App\Modules\ChatHotPath\Models\ChatMessage;
 use App\Modules\ChatHotPath\Models\ChatMessageTranslation;
-use App\Modules\ChatHotPath\Models\NpcAvatar;
 use App\Modules\ChatHotPath\Support\SupportedLocales;
 
 final class TiDbMessageRepository implements MessageRepositoryInterface
@@ -58,8 +58,12 @@ final class TiDbMessageRepository implements MessageRepositoryInterface
                 ->all();
         }
 
-        /** @var array<string, list<NpcAvatar>> $avatarsByNpc */
-        $avatarsByNpc = [];
+        /** @var array<string, array<string, list<ActorAvatar>>> $avatarsByActor */
+        $avatarsByActor = [
+            ActorAvatar::ACTOR_TYPE_NPC => [],
+            ActorAvatar::ACTOR_TYPE_CHARACTER => [],
+        ];
+
         $npcIds = $messages
             ->filter(static fn (ChatMessage $m): bool => $m->sender_type === 'npc' && $m->sender_id !== '')
             ->pluck('sender_id')
@@ -67,22 +71,45 @@ final class TiDbMessageRepository implements MessageRepositoryInterface
             ->values()
             ->all();
 
-        if ($npcIds !== []) {
-            $avatarRows = NpcAvatar::query()
-                ->whereIn('npc_id', $npcIds)
+        $characterIds = $messages
+            ->filter(static fn (ChatMessage $m): bool => $m->sender_type === 'user' && (str_starts_with((string) $m->sender_id, 'char:') || trim((string) ($m->character_id ?? '')) !== ''))
+            ->map(static fn (ChatMessage $m): string => str_starts_with((string) $m->sender_id, 'char:')
+                ? substr((string) $m->sender_id, 5)
+                : trim((string) ($m->character_id ?? '')))
+            ->filter(static fn (string $id): bool => $id !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($npcIds !== [] || $characterIds !== []) {
+            $avatarRows = ActorAvatar::query()
+                ->where(static function ($q) use ($npcIds, $characterIds): void {
+                    if ($npcIds !== []) {
+                        $q->orWhere(static function ($sub) use ($npcIds): void {
+                            $sub->where('actor_type', ActorAvatar::ACTOR_TYPE_NPC)
+                                ->whereIn('actor_id', $npcIds);
+                        });
+                    }
+                    if ($characterIds !== []) {
+                        $q->orWhere(static function ($sub) use ($characterIds): void {
+                            $sub->where('actor_type', ActorAvatar::ACTOR_TYPE_CHARACTER)
+                                ->whereIn('actor_id', $characterIds);
+                        });
+                    }
+                })
                 ->orderByDesc('effective_star_timestamp')
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->get();
 
             foreach ($avatarRows as $avatarRow) {
-                $avatarsByNpc[(string) $avatarRow->npc_id][] = $avatarRow;
+                $avatarsByActor[(string) $avatarRow->actor_type][(string) $avatarRow->actor_id][] = $avatarRow;
             }
         }
 
         return $messages
-            ->map(static function (ChatMessage $message) use ($viewerLocale, $translationMap, $avatarsByNpc, $viewerStarTimestamp): array {
-                $avatarUrl = self::resolveAvatarUrl($message, $avatarsByNpc, $viewerStarTimestamp);
+            ->map(static function (ChatMessage $message) use ($viewerLocale, $translationMap, $avatarsByActor, $viewerStarTimestamp): array {
+                $avatarUrl = self::resolveAvatarUrl($message, $avatarsByActor, $viewerStarTimestamp);
 
                 return $message->toContractArray(
                     $viewerLocale,
@@ -95,17 +122,32 @@ final class TiDbMessageRepository implements MessageRepositoryInterface
     }
 
     /**
-     * Resolve the causal NPC avatar URL at the message's authoring Star Calendar timestamp
-     * (capped by viewerStarTimestamp when supplied so future portraits never leak).
+     * Resolve the causal actor avatar URL (for both NPCs and player characters) at the message's
+     * authoring Star Calendar timestamp (capped by viewerStarTimestamp when supplied so future portraits never leak).
      *
-     * @param  array<string, list<NpcAvatar>>  $avatarsByNpc
+     * @param  array<string, array<string, list<ActorAvatar>>>  $avatarsByActor
      */
-    private static function resolveAvatarUrl(ChatMessage $message, array $avatarsByNpc, ?int $viewerStarTimestamp): ?string
+    private static function resolveAvatarUrl(ChatMessage $message, array $avatarsByActor, ?int $viewerStarTimestamp): ?string
     {
-        if ($message->sender_type !== 'npc' || $message->sender_id === '') {
+        $actorType = '';
+        $actorId = '';
+        if ($message->sender_type === 'npc' && $message->sender_id !== '') {
+            $actorType = ActorAvatar::ACTOR_TYPE_NPC;
+            $actorId = (string) $message->sender_id;
+        } elseif ($message->sender_type === 'user') {
+            $senderId = (string) $message->sender_id;
+            $actorId = str_starts_with($senderId, 'char:')
+                ? substr($senderId, 5)
+                : trim((string) ($message->character_id ?? ''));
+            if ($actorId === '') {
+                return null;
+            }
+            $actorType = ActorAvatar::ACTOR_TYPE_CHARACTER;
+        } else {
             return null;
         }
-        $timeline = $avatarsByNpc[$message->sender_id] ?? [];
+
+        $timeline = $avatarsByActor[$actorType][$actorId] ?? [];
         if ($timeline === []) {
             return null;
         }
@@ -125,12 +167,6 @@ final class TiDbMessageRepository implements MessageRepositoryInterface
             $cap = 0;
         }
 
-        foreach ($timeline as $entry) {
-            if ((int) $entry->effective_star_timestamp <= $cap) {
-                return (string) $entry->image_url;
-            }
-        }
-
-        return null;
+        return ActorAvatar::resolveUrlAt($timeline, $cap);
     }
 }

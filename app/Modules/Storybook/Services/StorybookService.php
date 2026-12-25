@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Storybook\Services;
 
+use App\Modules\ChatHotPath\Models\ActorAvatar;
 use App\Modules\ChatHotPath\Models\ChatMessage;
 use App\Modules\ChatHotPath\Models\ChatMessageTranslation;
-use App\Modules\ChatHotPath\Models\NpcAvatar;
 use App\Modules\ChatHotPath\Support\SupportedLocales;
 use App\Modules\PlayerIdentity\Models\NpcCharacterKnowledge;
 use App\Modules\PlayerIdentity\Models\PlayerCharacter;
@@ -87,16 +87,26 @@ final class StorybookService
                 ->orderBy('id')
                 ->get();
 
+            $charIds = $characters->pluck('id')->all();
+            $avatarsByChar = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_CHARACTER, $charIds);
+
             foreach ($characters as $char) {
-                $profile = $this->sanitizeCharacterProfile($char, $viewerLocale, $viewer);
+                $stat = $stats['character'][$char->id] ?? ['entry_count' => 0, 'latest_star_timestamp' => (int) ($char->current_star_timestamp ?? 0)];
+                $latestTs = (int) $stat['latest_star_timestamp'];
+                $profile = $this->sanitizeCharacterProfile(
+                    $char,
+                    $avatarsByChar[(string) $char->id] ?? [],
+                    $latestTs > 0 ? $latestTs : null,
+                    $viewerLocale,
+                    $viewer,
+                );
                 if ($needle !== '' && ! str_contains(mb_strtolower((string) $profile['name']), $needle)) {
                     continue;
                 }
-                $stat = $stats['character'][$char->id] ?? ['entry_count' => 0, 'latest_star_timestamp' => (int) ($char->current_star_timestamp ?? 0)];
                 $items[] = array_merge($profile, [
                     'chapter_count' => (int) ($chapterCounts[$char->id] ?? 0),
                     'entry_count' => (int) $stat['entry_count'],
-                    'latest_star_timestamp' => (int) $stat['latest_star_timestamp'],
+                    'latest_star_timestamp' => $latestTs,
                 ]);
             }
         }
@@ -109,7 +119,7 @@ final class StorybookService
                 ->get();
 
             $npcIds = $npcs->pluck('id')->all();
-            $avatarsByNpc = $this->loadAvatarsGrouped($npcIds);
+            $avatarsByNpc = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_NPC, $npcIds);
         $npcLocalizedNames = $this->loadLocalizedNpcNames($npcIds, $viewerLocale);
             $npcChapterCounts = $this->loadNpcChapterCounts($cleanWorldId);
 
@@ -162,7 +172,8 @@ final class StorybookService
             if ($char === null) {
                 return null;
             }
-            $profile = $this->sanitizeCharacterProfile($char, $viewerLocale, $viewer);
+            $avatars = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_CHARACTER, [$entityId])[$entityId] ?? [];
+            $profile = $this->sanitizeCharacterProfile($char, $avatars, null, $viewerLocale, $viewer);
         } elseif ($entityType === 'npc') {
             if (! Schema::hasTable('npcs')) {
                 return null;
@@ -174,7 +185,7 @@ final class StorybookService
             if ($npc === null) {
                 return null;
             }
-            $avatars = $this->loadAvatarsGrouped([$entityId])[$entityId] ?? [];
+            $avatars = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_NPC, [$entityId])[$entityId] ?? [];
             $profile = $this->sanitizeNpcProfile($npc, $avatars, null, $viewerLocale);
             $milestones = $this->loadNpcMilestones($cleanWorldId, $entityId);
         } else {
@@ -265,10 +276,16 @@ final class StorybookService
     }
 
     /**
+     * @param  list<ActorAvatar>  $avatars
      * @return array<string, mixed>
      */
-    private function sanitizeCharacterProfile(PlayerCharacter $char, string $viewerLocale, ?UserContext $viewer): array
-    {
+    private function sanitizeCharacterProfile(
+        PlayerCharacter $char,
+        array $avatars,
+        ?int $asOfStarTs,
+        string $viewerLocale,
+        ?UserContext $viewer,
+    ): array {
         $vis = is_array($char->visibility_profile) ? $char->visibility_profile : [];
         $appearance = trim((string) ($vis['appearance_notes'] ?? ''));
         $translations = is_array($vis['appearance_translations'] ?? null) ? $vis['appearance_translations'] : [];
@@ -288,6 +305,8 @@ final class StorybookService
             ? StarCalendar::normalize($char->current_star_time)
             : $startTime;
 
+        $timeline = $this->sanitizeAvatarTimeline($avatars, $asOfStarTs, $char->avatar_url ?? null);
+
         return [
             'entity_type' => 'character',
             'entity_id' => (string) $char->id,
@@ -297,7 +316,8 @@ final class StorybookService
             'gender' => (string) ($vis['gender'] ?? '未指定'),
             'body_type' => (string) ($vis['body_type'] ?? '一般體型'),
             'appearance_summary' => $appearance,
-            'avatar_url' => null,
+            'avatar_url' => $timeline['avatar_url'],
+            'avatars' => $timeline['avatars'],
             'starting_star_time' => $startTime,
             'current_star_time' => $currentTime,
             'current_star_timestamp' => (int) ($char->current_star_timestamp ?: StarCalendar::toTimestamp($currentTime)),
@@ -310,36 +330,12 @@ final class StorybookService
      * short_term_goal, surface_persona, anomalies, personality_profile, visual_seed, appearance_seed_prompt,
      * age_at_spawn, birth_star_timestamp, natural_lifespan_years, expected_death_star_timestamp).
      *
-     * @param  list<NpcAvatar>  $avatars
+     * @param  list<ActorAvatar>  $avatars
      * @return array<string, mixed>
      */
     private function sanitizeNpcProfile(object $npc, array $avatars, ?int $asOfStarTs, string $viewerLocale = 'en'): array
     {
-        $sanitizedAvatars = [];
-        $resolvedAvatarUrl = '';
-        $cap = ($asOfStarTs !== null && $asOfStarTs > 0) ? $asOfStarTs : PHP_INT_MAX;
-
-        foreach ($avatars as $av) {
-            $item = [
-                'id' => (string) $av->id,
-                'npc_id' => (string) $av->npc_id,
-                'effective_star_time' => is_array($av->effective_star_time) ? $av->effective_star_time : null,
-                'effective_star_timestamp' => (int) $av->effective_star_timestamp,
-                'image_url' => (string) $av->image_url,
-                'appearance_delta' => $av->appearance_delta !== null ? (string) $av->appearance_delta : null,
-                'trigger_reason' => (string) ($av->trigger_reason ?: 'initial_spawn'),
-            ];
-            $sanitizedAvatars[] = $item;
-            if ((int) $av->effective_star_timestamp <= $cap && (string) $av->image_url !== '') {
-                $resolvedAvatarUrl = (string) $av->image_url;
-            }
-        }
-        if ($resolvedAvatarUrl === '' && $sanitizedAvatars !== []) {
-            $resolvedAvatarUrl = (string) $sanitizedAvatars[0]['image_url'];
-        }
-        if ($resolvedAvatarUrl === '' && trim((string) ($npc->avatar_url ?? '')) !== '') {
-            $resolvedAvatarUrl = trim((string) $npc->avatar_url);
-        }
+        $timeline = $this->sanitizeAvatarTimeline($avatars, $asOfStarTs, $npc->avatar_url ?? null);
 
         $translations = $this->decodeTranslationsMap($npc->translations ?? null);
         $canonicalName = trim((string) ($npc->canonical_name ?? ''));
@@ -361,9 +357,47 @@ final class StorybookService
             'appearance_summary' => (string) ($npc->appearance_summary ?? ''),
             'mobility' => (string) ($npc->mobility ?? 'anchored'),
             'home_location' => (string) ($npc->home_location ?? ''),
+            'avatar_url' => $timeline['avatar_url'],
+            'avatars' => $timeline['avatars'],
+            'is_owner' => false,
+        ];
+    }
+
+    /**
+     * @param  list<ActorAvatar>  $avatars
+     * @return array{avatar_url: ?string, avatars: list<array<string, mixed>>}
+     */
+    private function sanitizeAvatarTimeline(array $avatars, ?int $asOfStarTs, ?string $fallbackUrl): array
+    {
+        $sanitizedAvatars = [];
+        $resolvedAvatarUrl = '';
+        $cap = ($asOfStarTs !== null && $asOfStarTs > 0) ? $asOfStarTs : PHP_INT_MAX;
+
+        foreach ($avatars as $av) {
+            $sanitizedAvatars[] = [
+                'id' => (string) $av->id,
+                'actor_type' => (string) ($av->actor_type ?: ActorAvatar::ACTOR_TYPE_NPC),
+                'actor_id' => (string) $av->actor_id,
+                'effective_star_time' => is_array($av->effective_star_time) ? $av->effective_star_time : null,
+                'effective_star_timestamp' => (int) $av->effective_star_timestamp,
+                'image_url' => (string) $av->image_url,
+                'appearance_delta' => $av->appearance_delta !== null ? (string) $av->appearance_delta : null,
+                'trigger_reason' => (string) ($av->trigger_reason ?: 'initial_spawn'),
+            ];
+            if ((int) $av->effective_star_timestamp <= $cap && (string) $av->image_url !== '') {
+                $resolvedAvatarUrl = (string) $av->image_url;
+            }
+        }
+        if ($resolvedAvatarUrl === '' && $sanitizedAvatars !== []) {
+            $resolvedAvatarUrl = (string) $sanitizedAvatars[0]['image_url'];
+        }
+        if ($resolvedAvatarUrl === '' && trim((string) ($fallbackUrl ?? '')) !== '') {
+            $resolvedAvatarUrl = trim((string) $fallbackUrl);
+        }
+
+        return [
             'avatar_url' => $resolvedAvatarUrl !== '' ? $resolvedAvatarUrl : null,
             'avatars' => $sanitizedAvatars,
-            'is_owner' => false,
         ];
     }
 
@@ -744,8 +778,11 @@ final class StorybookService
 
         // Resolve observer-view real names for player characters (never expose user_sub/email)
         $charIds = $sliced
-            ->filter(static fn (object $r): bool => $r->sender_type === 'user' && trim((string) ($r->character_id ?? '')) !== '')
-            ->pluck('character_id')
+            ->filter(static fn (object $r): bool => $r->sender_type === 'user' && (str_starts_with((string) $r->sender_id, 'char:') || trim((string) ($r->character_id ?? '')) !== ''))
+            ->map(static fn (object $r): string => str_starts_with((string) $r->sender_id, 'char:')
+                ? substr((string) $r->sender_id, 5)
+                : trim((string) ($r->character_id ?? '')))
+            ->filter(static fn (string $id): bool => $id !== '')
             ->unique()
             ->values()
             ->all();
@@ -759,7 +796,8 @@ final class StorybookService
             ->unique()
             ->values()
             ->all();
-        $avatarsByNpc = $this->loadAvatarsGrouped($npcIds);
+        $avatarsByNpc = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_NPC, $npcIds);
+        $avatarsByChar = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_CHARACTER, $charIds);
         $npcLocalizedNames = $this->loadLocalizedNpcNames($npcIds, $viewerLocale);
 
         $entries = [];
@@ -771,13 +809,14 @@ final class StorybookService
             $starTs = (int) ($row->participant_star_timestamp ?: $row->star_timestamp ?: ($snapshot['star_timestamp'] ?? 0));
             $avatarUrl = null;
             if ($row->sender_type === 'npc' && isset($avatarsByNpc[(string) $row->sender_id])) {
-                $avatarUrl = $this->resolveSanitizedAvatarAt(
-                    array_map(static fn (NpcAvatar $a): array => [
-                        'effective_star_timestamp' => (int) $a->effective_star_timestamp,
-                        'image_url' => (string) $a->image_url,
-                    ], $avatarsByNpc[(string) $row->sender_id]),
-                    $starTs,
-                );
+                $avatarUrl = ActorAvatar::resolveUrlAt($avatarsByNpc[(string) $row->sender_id], $starTs);
+            } elseif ($row->sender_type === 'user') {
+                $speakerCharId = str_starts_with((string) $row->sender_id, 'char:')
+                    ? substr((string) $row->sender_id, 5)
+                    : trim((string) ($row->character_id ?? ''));
+                if ($speakerCharId !== '' && isset($avatarsByChar[$speakerCharId])) {
+                    $avatarUrl = ActorAvatar::resolveUrlAt($avatarsByChar[$speakerCharId], $starTs);
+                }
             }
 
             $model = new ChatMessage([
@@ -805,10 +844,15 @@ final class StorybookService
             );
 
             $senderName = $contract['sender_name'];
-            if ($row->sender_type === 'user' && $row->character_id !== null && isset($characterNames[$row->character_id])) {
-                $realName = trim((string) $characterNames[$row->character_id]);
-                if ($realName !== '') {
-                    $senderName = $realName;
+            if ($row->sender_type === 'user') {
+                $speakerCharId = str_starts_with((string) $row->sender_id, 'char:')
+                    ? substr((string) $row->sender_id, 5)
+                    : trim((string) ($row->character_id ?? ''));
+                if ($speakerCharId !== '' && isset($characterNames[$speakerCharId])) {
+                    $realName = trim((string) $characterNames[$speakerCharId]);
+                    if ($realName !== '') {
+                        $senderName = $realName;
+                    }
                 }
             } elseif ($row->sender_type === 'npc' && isset($npcLocalizedNames[(string) $row->sender_id])) {
                 $senderName = $npcLocalizedNames[(string) $row->sender_id];
@@ -1041,17 +1085,18 @@ final class StorybookService
     }
 
     /**
-     * @param  list<string>  $npcIds
-     * @return array<string, list<NpcAvatar>>
+     * @param  list<string>  $actorIds
+     * @return array<string, list<ActorAvatar>>
      */
-    private function loadAvatarsGrouped(array $npcIds): array
+    private function loadAvatarsGrouped(string $actorType, array $actorIds): array
     {
-        if ($npcIds === [] || ! Schema::hasTable('npc_avatars')) {
+        if ($actorIds === [] || ! Schema::hasTable('actor_avatars')) {
             return [];
         }
 
-        $rows = NpcAvatar::query()
-            ->whereIn('npc_id', $npcIds)
+        $rows = ActorAvatar::query()
+            ->where('actor_type', $actorType)
+            ->whereIn('actor_id', $actorIds)
             ->orderBy('effective_star_timestamp')
             ->orderBy('created_at')
             ->orderBy('id')
@@ -1059,7 +1104,7 @@ final class StorybookService
 
         $grouped = [];
         foreach ($rows as $row) {
-            $grouped[(string) $row->npc_id][] = $row;
+            $grouped[(string) $row->actor_id][] = $row;
         }
 
         return $grouped;

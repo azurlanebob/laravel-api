@@ -29,6 +29,9 @@ final class PlayerCharacter extends Model
         'name',
         'is_active',
         'appearance_template',
+        'appearance_seed_prompt',
+        'visual_seed',
+        'avatar_url',
         'visibility_profile',
         'identity_card',
         'starting_star_time',
@@ -45,6 +48,7 @@ final class PlayerCharacter extends Model
     {
         return [
             'is_active' => 'boolean',
+            'visual_seed' => 'integer',
             'visibility_profile' => 'array',
             'identity_card' => 'array',
             'starting_star_time' => 'array',
@@ -145,6 +149,8 @@ final class PlayerCharacter extends Model
             'name' => (string) $this->name,
             'is_active' => (bool) $this->is_active,
             'appearance_template' => $template,
+            'avatar_url' => trim((string) ($this->avatar_url ?? '')) !== '' ? trim((string) $this->avatar_url) : null,
+            'avatars' => [],
             'age' => $age,
             'birth_star_year' => $birthYear,
             'birth_star_timestamp' => $birthTs,

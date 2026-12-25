@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\PlayerIdentity\Services;
 
+use App\Modules\ChatHotPath\Models\ActorAvatar;
 use App\Modules\Economy\Services\EconomyService;
 use App\Modules\PlayerIdentity\Contracts\CreationParserClientInterface;
 use App\Modules\PlayerIdentity\Exceptions\CreationParserUnavailableException;
@@ -678,14 +679,16 @@ final class PlayerCharacterService
                             ->update(['is_active' => false]);
                     }
 
+                    $charId = strtoupper((string) Str::ulid());
                     $created = PlayerCharacter::query()->create([
-                        'id' => strtoupper((string) Str::ulid()),
+                        'id' => $charId,
                         'user_sub' => $userSub,
                         'world_id' => $cleanWorldId,
                         'starting_location' => $startingLocation,
                         'name' => $policy['default_actor_label'],
                         'is_active' => $shouldActivate,
                         'appearance_template' => $appearanceTemplate,
+                        'visual_seed' => self::deriveVisualSeed($charId),
                         'visibility_profile' => $visibility,
                         'identity_card' => $identityCard,
                         'starting_star_time' => $startTime,
@@ -998,11 +1001,80 @@ final class PlayerCharacterService
      */
     private function enrichCharactersWithAssets(array $contracts, string $worldId): array
     {
-        if ($this->economy === null) {
+        $enriched = $this->economy !== null
+            ? $this->economy->attachAssetsToCharacters($contracts, $worldId)
+            : $contracts;
+
+        return $this->attachAvatarsToCharacters($enriched);
+    }
+
+    /**
+     * Attach causality-safe actor_avatars timeline (effective_star_timestamp <= current_star_timestamp)
+     * and resolved avatar_url to each character contract.
+     *
+     * @param  list<array<string, mixed>>  $contracts
+     * @return list<array<string, mixed>>
+     */
+    private function attachAvatarsToCharacters(array $contracts): array
+    {
+        if ($contracts === [] || ! \Illuminate\Support\Facades\Schema::hasTable('actor_avatars')) {
             return $contracts;
         }
 
-        return $this->economy->attachAssetsToCharacters($contracts, $worldId);
+        $ids = array_values(array_filter(array_map(
+            static fn (array $c): string => (string) ($c['id'] ?? ''),
+            $contracts,
+        )));
+        if ($ids === []) {
+            return $contracts;
+        }
+
+        $rows = ActorAvatar::query()
+            ->where('actor_type', ActorAvatar::ACTOR_TYPE_CHARACTER)
+            ->whereIn('actor_id', $ids)
+            ->orderBy('effective_star_timestamp')
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get();
+
+        /** @var array<string, list<ActorAvatar>> $grouped */
+        $grouped = [];
+        foreach ($rows as $row) {
+            $grouped[(string) $row->actor_id][] = $row;
+        }
+
+        foreach ($contracts as &$c) {
+            $cid = (string) ($c['id'] ?? '');
+            $cap = isset($c['current_star_timestamp']) && (int) $c['current_star_timestamp'] > 0
+                ? (int) $c['current_star_timestamp']
+                : PHP_INT_MAX;
+            $timeline = $grouped[$cid] ?? [];
+            $safeTimeline = [];
+            foreach ($timeline as $av) {
+                if ((int) $av->effective_star_timestamp <= $cap) {
+                    $safeTimeline[] = $av->toApiArray();
+                }
+            }
+            $resolved = ActorAvatar::resolveUrlAt($timeline, $cap);
+            if ($resolved !== null) {
+                $c['avatar_url'] = $resolved;
+            }
+            $c['avatars'] = $safeTimeline;
+        }
+        unset($c);
+
+        return $contracts;
+    }
+
+    /**
+     * Compute a deterministic positive 31-bit visual seed from an actor ID (aligned with go-chat DeriveVisualSeed).
+     */
+    private static function deriveVisualSeed(string $actorId): int
+    {
+        $hash = hexdec(hash('fnv1a32', $actorId));
+        $seed = ((int) $hash) & 0x7FFFFFFF;
+
+        return $seed > 0 ? $seed : 104729;
     }
 
     private function createMinimalistStarter(string $userSub, string $worldId = World::DEFAULT_WORLD_ID): PlayerCharacter
@@ -1013,14 +1085,16 @@ final class PlayerCharacterService
         $age = $policy['default_age'];
         $birth = StarCalendar::deriveBirth($startTime, $age);
 
+        $starterId = strtoupper((string) Str::ulid());
         $starter = PlayerCharacter::query()->create([
-            'id' => strtoupper((string) Str::ulid()),
+            'id' => $starterId,
             'user_sub' => $userSub,
             'world_id' => $policy['world_id'],
             'starting_location' => $this->resolveStartingLocation(null, $policy['world_id']),
             'name' => $policy['default_actor_label'],
             'is_active' => true,
             'appearance_template' => $policy['default_appearance_template'],
+            'visual_seed' => self::deriveVisualSeed($starterId),
             'visibility_profile' => $this->normalizeWhitelistedVisibility(
                 ['appearance_template' => $policy['default_appearance_template']],
                 $policy,
@@ -1382,14 +1456,16 @@ final class PlayerCharacterService
                         'visible_equipment' => $visibleEquipment,
                     ];
 
+                    $charId = strtoupper((string) Str::ulid());
                     $created = PlayerCharacter::query()->create([
-                        'id' => strtoupper((string) Str::ulid()),
+                        'id' => $charId,
                         'user_sub' => $userSub,
                         'world_id' => $cleanWorldId,
                         'starting_location' => $startingLocation,
                         'name' => $storedName,
                         'is_active' => $shouldActivate,
                         'appearance_template' => 'custom',
+                        'visual_seed' => self::deriveVisualSeed($charId),
                         'visibility_profile' => $visibility,
                         'identity_card' => $identityCard,
                         'starting_star_time' => $startTime,

@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Modules\ChatHotPath\Http\Controllers\ActorAvatarController;
 use App\Modules\ChatHotPath\Http\Controllers\HealthController;
 use App\Modules\ChatHotPath\Http\Controllers\MessageController;
-use App\Modules\ChatHotPath\Http\Controllers\NpcAvatarController;
 use App\Modules\Economy\Http\Controllers\EconomyController;
 use App\Modules\MediaStorage\Http\Controllers\UploadController;
 use App\Modules\PlayerIdentity\Http\Controllers\CalendarController;
@@ -46,7 +46,11 @@ Route::prefix('v1')->group(function (): void {
     Route::get('/rooms/{roomId}/messages', [MessageController::class, 'index'])
         ->where('roomId', '[A-Za-z0-9_-]+');
 
-    Route::get('/npcs/{npcId}/avatars', [NpcAvatarController::class, 'index'])
+    Route::get('/actors/{actorType}/{actorId}/avatars', [ActorAvatarController::class, 'index'])
+        ->whereIn('actorType', ['npc', 'character'])
+        ->where('actorId', '[A-Za-z0-9_-]{1,64}');
+
+    Route::get('/npcs/{npcId}/avatars', [ActorAvatarController::class, 'npcIndex'])
         ->where('npcId', '[A-Za-z0-9_-]+');
 
     Route::get('/storybooks', [StorybookController::class, 'index']);

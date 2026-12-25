@@ -378,4 +378,154 @@ final class StorybookTest extends TestCase
         $this->assertSame('First Cup at Dawn', $resetRes->json('data.title'));
         $this->assertFalse($resetRes->json('data.is_custom_title'));
     }
+
+    public function test_character_storybook_projects_actor_avatars_and_chapter_covers(): void
+    {
+        $now = now('UTC');
+        $charId = '01JFCHAR000000000000000099';
+        $chap1Id = '01JFCHAP000000000000000098';
+        $chap2Id = '01JFCHAP000000000000000099';
+        $t1 = StarCalendar::toTimestamp(['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 9, 'minute' => 0]);
+        $t2 = StarCalendar::toTimestamp(['year' => 1100, 'month' => 1, 'day' => 3, 'hour' => 15, 'minute' => 0]);
+
+        DB::table('player_characters')->insert([
+            'id' => $charId,
+            'user_sub' => 'owner-sub-storybook',
+            'world_id' => 'world_medieval',
+            'name' => '凱倫',
+            'is_active' => true,
+            'appearance_template' => 'ordinary',
+            'visibility_profile' => json_encode(['race' => '人類'], JSON_UNESCAPED_UNICODE),
+            'identity_card' => json_encode(['backstory' => ''], JSON_UNESCAPED_UNICODE),
+            'current_star_timestamp' => $t2,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        DB::table('actor_avatars')->insert([
+            [
+                'id' => '01JFAVCHARSB00000000000001',
+                'world_id' => 'world_medieval',
+                'actor_type' => 'character',
+                'actor_id' => $charId,
+                'effective_star_time' => json_encode(['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 8, 'minute' => 0]),
+                'effective_star_timestamp' => $t1 - 60,
+                'image_url' => 'https://cdn.azurlane.uk/characters/kailun/t1.png',
+                'visual_prompt' => 'secret prompt 1',
+                'trigger_reason' => 'initial_spawn',
+                'created_at' => $now,
+            ],
+            [
+                'id' => '01JFAVCHARSB00000000000002',
+                'world_id' => 'world_medieval',
+                'actor_type' => 'character',
+                'actor_id' => $charId,
+                'effective_star_time' => json_encode(['year' => 1100, 'month' => 1, 'day' => 3, 'hour' => 15, 'minute' => 0]),
+                'effective_star_timestamp' => $t2,
+                'image_url' => 'https://cdn.azurlane.uk/characters/kailun/t2.png',
+                'visual_prompt' => 'secret prompt 2',
+                'trigger_reason' => 'equipment_changed',
+                'created_at' => $now,
+            ],
+        ]);
+
+        DB::table('chapters')->insert([
+            [
+                'id' => $chap1Id,
+                'world_id' => 'world_medieval',
+                'room_id' => 'tavern-1',
+                'character_id' => $charId,
+                'location_name' => '港邊酒館',
+                'title_canonical' => 'Chapter One',
+                'title_status' => 'generated',
+                'start_star_timestamp' => $t1,
+                'end_star_timestamp' => $t1,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+            [
+                'id' => $chap2Id,
+                'world_id' => 'world_medieval',
+                'room_id' => 'tavern-1',
+                'character_id' => $charId,
+                'location_name' => '鐵匠鋪',
+                'title_canonical' => 'Chapter Two',
+                'title_status' => 'generated',
+                'start_star_timestamp' => $t2,
+                'end_star_timestamp' => $t2,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        ]);
+
+        $msg1 = '01JFSBCHARMSG0000000000001';
+        $msg2 = '01JFSBCHARMSG0000000000002';
+        DB::table('chat_messages')->insert([
+            [
+                'id' => $msg1,
+                'world_id' => 'world_medieval',
+                'room_id' => 'tavern-1',
+                'chapter_id' => $chap1Id,
+                'sender_type' => 'user',
+                'entry_type' => 'dialogue',
+                'sender_id' => 'owner-sub-storybook',
+                'sender_name' => '無名旅人',
+                'character_id' => $charId,
+                'source_locale' => 'en',
+                'content' => 'First day at the tavern.',
+                'star_timestamp' => $t1,
+                'created_at' => $now,
+            ],
+            [
+                'id' => $msg2,
+                'world_id' => 'world_medieval',
+                'room_id' => 'tavern-1',
+                'chapter_id' => $chap2Id,
+                'sender_type' => 'user',
+                'entry_type' => 'dialogue',
+                'sender_id' => 'owner-sub-storybook',
+                'sender_name' => '無名旅人',
+                'character_id' => $charId,
+                'source_locale' => 'en',
+                'content' => 'Bought new gear at the forge.',
+                'star_timestamp' => $t2,
+                'created_at' => $now,
+            ],
+        ]);
+        DB::table('story_participants')->insert([
+            [
+                'message_id' => $msg1,
+                'entity_type' => 'character',
+                'entity_id' => $charId,
+                'world_id' => 'world_medieval',
+                'participant_role' => 'speaker',
+                'star_timestamp' => $t1,
+                'created_at' => $now,
+            ],
+            [
+                'message_id' => $msg2,
+                'entity_type' => 'character',
+                'entity_id' => $charId,
+                'world_id' => 'world_medieval',
+                'participant_role' => 'speaker',
+                'star_timestamp' => $t2,
+                'created_at' => $now,
+            ],
+        ]);
+
+        $dirRes = $this->getJson('/v1/storybooks?world_id=world_medieval&entity_type=character&locale=zh-TW')
+            ->assertOk();
+        $this->assertSame('https://cdn.azurlane.uk/characters/kailun/t2.png', $dirRes->json('data.0.avatar_url'));
+
+        $readerRes = $this->getJson("/v1/storybooks/character/{$charId}?world_id=world_medieval&locale=en")
+            ->assertOk()
+            ->assertJsonPath('data.profile.avatar_url', 'https://cdn.azurlane.uk/characters/kailun/t2.png')
+            ->assertJsonCount(2, 'data.profile.avatars')
+            ->assertJsonPath('data.chapters.0.avatar_url', 'https://cdn.azurlane.uk/characters/kailun/t1.png')
+            ->assertJsonPath('data.chapters.1.avatar_url', 'https://cdn.azurlane.uk/characters/kailun/t2.png')
+            ->assertJsonPath('data.entries.0.sender_avatar_url', 'https://cdn.azurlane.uk/characters/kailun/t1.png')
+            ->assertJsonPath('data.entries.1.sender_avatar_url', 'https://cdn.azurlane.uk/characters/kailun/t2.png');
+
+        $this->assertStringNotContainsString('secret prompt', json_encode($readerRes->json()));
+    }
 }

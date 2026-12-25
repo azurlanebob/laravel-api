@@ -6,7 +6,7 @@ namespace Tests\Feature;
 
 use App\Modules\ChatHotPath\Models\ChatMessage;
 use App\Modules\ChatHotPath\Models\ChatMessageTranslation;
-use App\Modules\ChatHotPath\Models\NpcAvatar;
+use App\Modules\ChatHotPath\Models\ActorAvatar;
 use App\Modules\ChatHotPath\Support\SupportedLocales;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -233,9 +233,10 @@ final class ChatHotPathTest extends TestCase
         $t1 = 570241110; // Star Year 1100-01-01 18:30
         $t2 = 570242550; // Next day (T2)
 
-        NpcAvatar::query()->create([
+        ActorAvatar::query()->create([
             'id' => '01JFAVTIMELINE000000000001',
-            'npc_id' => 'npc-knight',
+            'actor_type' => ActorAvatar::ACTOR_TYPE_NPC,
+            'actor_id' => 'npc-knight',
             'effective_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 18, 'minute' => 30],
             'effective_star_timestamp' => $t1,
             'image_url' => 'https://cdn.azurlane.uk/npcs/npc-knight/t1_sword.png',
@@ -244,9 +245,10 @@ final class ChatHotPathTest extends TestCase
             'created_at' => $baseTime,
         ]);
 
-        NpcAvatar::query()->create([
+        ActorAvatar::query()->create([
             'id' => '01JFAVTIMELINE000000000002',
-            'npc_id' => 'npc-knight',
+            'actor_type' => ActorAvatar::ACTOR_TYPE_NPC,
+            'actor_id' => 'npc-knight',
             'effective_star_time' => ['year' => 1100, 'month' => 1, 'day' => 2, 'hour' => 18, 'minute' => 30],
             'effective_star_timestamp' => $t2,
             'image_url' => 'https://cdn.azurlane.uk/npcs/npc-knight/t2_shield.png',
@@ -303,6 +305,96 @@ final class ChatHotPathTest extends TestCase
             ->assertOk()
             ->assertJsonCount(3, 'data')
             ->assertJsonPath('meta.active_avatar_url', 'https://cdn.azurlane.uk/npcs/npc-knight/t2_shield.png');
+
+        // Unified character actor_avatars timeline causality on messages, /v1/actors/character/{id}/avatars, and GET /v1/characters
+        $charRes = $this->withHeaders(['X-User-Sub' => 'player-avatar-owner'])
+            ->postJson('/v1/characters', [
+                'age' => 22,
+                'starting_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 8, 'minute' => 0],
+                'time_period' => 'morning',
+            ])
+            ->assertCreated();
+        $charId = (string) $charRes->json('data.id');
+
+        ActorAvatar::query()->create([
+            'id' => '01JFCHARAVATAR000000000001',
+            'actor_type' => ActorAvatar::ACTOR_TYPE_CHARACTER,
+            'actor_id' => $charId,
+            'effective_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 8, 'minute' => 0],
+            'effective_star_timestamp' => $t1 - 630,
+            'image_url' => 'https://cdn.azurlane.uk/characters/char1/t1_cloak.png',
+            'visual_prompt' => 'secret prompt should stay hidden',
+            'appearance_delta' => 'Linen cloak',
+            'trigger_reason' => 'initial_spawn',
+            'created_at' => $baseTime,
+        ]);
+
+        ActorAvatar::query()->create([
+            'id' => '01JFCHARAVATAR000000000002',
+            'actor_type' => ActorAvatar::ACTOR_TYPE_CHARACTER,
+            'actor_id' => $charId,
+            'effective_star_time' => ['year' => 1100, 'month' => 1, 'day' => 2, 'hour' => 18, 'minute' => 30],
+            'effective_star_timestamp' => $t2,
+            'image_url' => 'https://cdn.azurlane.uk/characters/char1/t2_armor.png',
+            'visual_prompt' => 'secret future prompt',
+            'appearance_delta' => 'Steel breastplate',
+            'trigger_reason' => 'equipment_changed',
+            'created_at' => $baseTime->copy()->addMinutes(10),
+        ]);
+
+        ChatMessage::query()->create([
+            'id' => '01JFCAVCHAR000000000000001',
+            'room_id' => 'tavern-char-timeline',
+            'sender_type' => 'user',
+            'sender_id' => 'player-avatar-owner',
+            'sender_name' => '無名旅人',
+            'character_id' => $charId,
+            'source_locale' => 'en',
+            'content' => 'In my cloak.',
+            'star_timestamp' => $t1,
+            'created_at' => $baseTime,
+        ]);
+
+        ChatMessage::query()->create([
+            'id' => '01JFCAVCHAR000000000000002',
+            'room_id' => 'tavern-char-timeline',
+            'sender_type' => 'user',
+            'sender_id' => 'player-avatar-owner',
+            'sender_name' => '無名旅人',
+            'character_id' => $charId,
+            'source_locale' => 'en',
+            'content' => 'Now wearing steel armor.',
+            'star_timestamp' => $t2,
+            'created_at' => $baseTime->copy()->addMinutes(10),
+        ]);
+
+        // Uncapped viewer sees each message's own historical portrait
+        $this->getJson('/v1/rooms/tavern-char-timeline/messages?locale=en')
+            ->assertOk()
+            ->assertJsonPath('data.0.sender_avatar_url', 'https://cdn.azurlane.uk/characters/char1/t2_armor.png')
+            ->assertJsonPath('data.1.sender_avatar_url', 'https://cdn.azurlane.uk/characters/char1/t1_cloak.png');
+
+        // Viewer capped at T1 never sees T2 armor portrait
+        $this->getJson("/v1/rooms/tavern-char-timeline/messages?locale=en&viewer_star_timestamp={$t1}")
+            ->assertOk()
+            ->assertJsonPath('data.0.sender_avatar_url', 'https://cdn.azurlane.uk/characters/char1/t1_cloak.png')
+            ->assertJsonPath('data.1.sender_avatar_url', 'https://cdn.azurlane.uk/characters/char1/t1_cloak.png');
+
+        // Unified /v1/actors/character/{id}/avatars enforces <= as_of_star_timestamp & strips visual_prompt
+        $actorRes = $this->getJson("/v1/actors/character/{$charId}/avatars?as_of_star_timestamp={$t1}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.actor_type', 'character')
+            ->assertJsonPath('meta.active_avatar_url', 'https://cdn.azurlane.uk/characters/char1/t1_cloak.png');
+        $this->assertStringNotContainsString('secret prompt should stay hidden', json_encode($actorRes->json()));
+
+        // GET /v1/characters enriches character with <= current_star_timestamp avatar_url & avatars
+        $listRes = $this->withHeaders(['X-User-Sub' => 'player-avatar-owner'])
+            ->getJson('/v1/characters')
+            ->assertOk()
+            ->assertJsonPath('data.0.avatar_url', 'https://cdn.azurlane.uk/characters/char1/t1_cloak.png')
+            ->assertJsonCount(1, 'data.0.avatars');
+        $this->assertStringNotContainsString('secret prompt', json_encode($listRes->json()));
     }
 
     public function test_list_messages_isolates_character_id_with_cache_and_causality_and_default_limit_50(): void

@@ -25,7 +25,7 @@ final class WorldPackTest extends TestCase
             'player_characters',
             'chat_messages',
             'npc_character_knowledge',
-            'npc_avatars',
+            'actor_avatars',
             'calendars',
             'regions',
         ];
