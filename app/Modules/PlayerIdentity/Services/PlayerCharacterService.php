@@ -8,6 +8,7 @@ use App\Modules\ChatHotPath\Models\ActorAvatar;
 use App\Modules\Economy\Services\EconomyService;
 use App\Modules\PlayerIdentity\Contracts\CreationParserClientInterface;
 use App\Modules\PlayerIdentity\Exceptions\CreationParserUnavailableException;
+use App\Modules\PlayerIdentity\Exceptions\SuspectedEntryResolutionException;
 use App\Modules\PlayerIdentity\Models\Calendar;
 use App\Modules\PlayerIdentity\Models\NpcCharacterKnowledge;
 use App\Modules\PlayerIdentity\Models\PlayerCharacter;
@@ -776,18 +777,6 @@ final class PlayerCharacterService
                 ];
             }
             $card['names'] = $names;
-
-            $titles = PlayerCharacter::normalizeEntryList($card['titles'] ?? []);
-            if (! $this->hasEntryValue($titles, $cleanValue)) {
-                $titles[] = [
-                    'value' => $cleanValue,
-                    'status' => $finalStatus,
-                    'recorded_at' => $nowIso,
-                    'recorded_star_time' => $currentStarTime,
-                    'note' => $note ?? ($isContradiction ? '與先前記錄稱呼矛盾' : '自報稱呼'),
-                ];
-                $card['titles'] = $titles;
-            }
         } elseif (in_array($field, ['origins', 'titles', 'skills', 'passives', 'items'], true)) {
             $existing = PlayerCharacter::normalizeEntryList($card[$field] ?? []);
             if (! $this->hasEntryValue($existing, $cleanValue)) {
@@ -827,6 +816,211 @@ final class PlayerCharacterService
         $character->save();
 
         return $character->toContractArray();
+    }
+
+    /**
+     * Resolve a player's suspected entry: either confirm ("keep") or permanently delete ("delete") a misjudgment.
+     * Confirmed and historical entries remain strictly read-only locked (403).
+     *
+     * @param  array{section: string, value: string, action: string}  $input
+     * @return array<string, mixed>
+     */
+    public function resolveSuspectedEntry(string $userSub, string $characterId, array $input): array
+    {
+        $owned = $this->findOwnedCharacterOrFail($userSub, $characterId);
+        $worldId = (string) ($owned->world_id ?: World::DEFAULT_WORLD_ID);
+
+        $section = trim((string) ($input['section'] ?? ''));
+        $rawValue = trim((string) ($input['value'] ?? ''));
+        $action = trim((string) ($input['action'] ?? ''));
+
+        $contract = $this->tracer->traceChild(
+            'tidb.player_characters.resolve_suspected',
+            ['db.system' => 'mysql', 'db.operation' => 'UPDATE', 'db.sql.table' => 'player_characters'],
+            function () use ($userSub, $characterId, $worldId, $section, $rawValue, $action): array {
+                return DB::transaction(function () use ($userSub, $characterId, $worldId, $section, $rawValue, $action): array {
+                    $character = PlayerCharacter::query()
+                        ->where('id', $characterId)
+                        ->where('user_sub', $userSub)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($character === null) {
+                        throw (new ModelNotFoundException)->setModel(PlayerCharacter::class, [$characterId]);
+                    }
+
+                    $vis = is_array($character->visibility_profile) ? $character->visibility_profile : [];
+                    $card = is_array($character->identity_card) ? $character->identity_card : $this->defaultIdentityCard();
+                    $suspectedFields = is_array($character->suspected_fields) ? $character->suspected_fields : [];
+                    $history = is_array($character->card_history) ? $character->card_history : [];
+
+                    $entries = $section === 'visible_equipment'
+                        ? PlayerCharacter::normalizeEntryList($vis['visible_equipment'] ?? [])
+                        : PlayerCharacter::normalizeEntryList($card[$section] ?? []);
+
+                    $targetLower = mb_strtolower($rawValue);
+                    $matchIdx = null;
+                    $lockedFound = false;
+
+                    foreach ($entries as $idx => $entry) {
+                        $entryVal = trim((string) ($entry['value'] ?? ''));
+                        if ($entryVal === $rawValue && ($entry['status'] ?? '') === PlayerCharacter::STATUS_SUSPECTED) {
+                            $matchIdx = $idx;
+                            break;
+                        }
+                    }
+                    if ($matchIdx === null) {
+                        foreach ($entries as $idx => $entry) {
+                            $entryVal = trim((string) ($entry['value'] ?? ''));
+                            if (mb_strtolower($entryVal) !== $targetLower) {
+                                continue;
+                            }
+                            if (($entry['status'] ?? '') === PlayerCharacter::STATUS_SUSPECTED) {
+                                $matchIdx = $idx;
+                                break;
+                            }
+                            $lockedFound = true;
+                        }
+                    }
+
+                    if ($matchIdx === null) {
+                        if ($lockedFound) {
+                            throw new SuspectedEntryResolutionException(
+                                '已確認或過往的身分紀錄受星歷時間軸唯讀保護，僅「疑似」待確認項目可由本人裁決。',
+                                'IDENTITY_CARD_LOCKED',
+                                403,
+                            );
+                        }
+                        throw new SuspectedEntryResolutionException(
+                            '找不到對應的待確認身分紀錄。',
+                            'SUSPECTED_ENTRY_NOT_FOUND',
+                            404,
+                        );
+                    }
+
+                    $matchedValue = (string) $entries[$matchIdx]['value'];
+                    $matchedLower = mb_strtolower($matchedValue);
+
+                    $currentStarTime = is_array($character->current_star_time)
+                        ? StarCalendar::normalize($character->current_star_time)
+                        : StarCalendar::defaultStartTime();
+                    $currentStarTs = $character->current_star_timestamp
+                        ? (int) $character->current_star_timestamp
+                        : StarCalendar::toTimestamp($currentStarTime);
+
+                    $fieldAliases = match ($section) {
+                        'names' => ['names', 'name'],
+                        'origins' => ['origins', 'origin'],
+                        'titles' => ['titles', 'title'],
+                        'skills' => ['skills', 'skill'],
+                        'passives' => ['passives', 'passive'],
+                        'items' => ['items', 'item'],
+                        default => [$section],
+                    };
+
+                    foreach ($fieldAliases as $aliasKey) {
+                        if (! isset($suspectedFields[$aliasKey]) || ! is_array($suspectedFields[$aliasKey])) {
+                            continue;
+                        }
+                        $filtered = array_values(array_filter(
+                            $suspectedFields[$aliasKey],
+                            static fn ($v): bool => mb_strtolower(trim((string) $v)) !== $matchedLower,
+                        ));
+                        if ($filtered === []) {
+                            unset($suspectedFields[$aliasKey]);
+                        } else {
+                            $suspectedFields[$aliasKey] = $filtered;
+                        }
+                    }
+
+                    if ($action === 'keep') {
+                        $entries[$matchIdx]['status'] = PlayerCharacter::STATUS_CONFIRMED;
+                        $history[] = [
+                            'id' => strtoupper((string) Str::ulid()),
+                            'field' => $section === 'names' ? 'name' : $section,
+                            'value' => $matchedValue,
+                            'star_time' => $currentStarTime,
+                            'star_timestamp' => $currentStarTs,
+                            'suspected' => false,
+                            'action' => 'confirmed_by_player',
+                            'source' => 'player_suspected_resolution',
+                        ];
+                    } else {
+                        array_splice($entries, $matchIdx, 1);
+                        $entries = array_values($entries);
+
+                        $history = array_values(array_filter(
+                            $history,
+                            static function ($item) use ($fieldAliases, $matchedLower): bool {
+                                if (! is_array($item)) {
+                                    return true;
+                                }
+                                $hField = trim((string) ($item['field'] ?? ''));
+                                $hVal = mb_strtolower(trim((string) ($item['value'] ?? '')));
+
+                                return ! (in_array($hField, $fieldAliases, true) && $hVal === $matchedLower);
+                            },
+                        ));
+
+                        if ($section === 'names' && mb_strtolower(trim((string) $character->name)) === $matchedLower) {
+                            $policy = $this->resolveCreationPolicy($worldId);
+                            $fallbackName = $policy['default_actor_label'];
+                            foreach ($entries as $rem) {
+                                if (($rem['status'] ?? '') === PlayerCharacter::STATUS_CONFIRMED && trim((string) ($rem['value'] ?? '')) !== '') {
+                                    $fallbackName = trim((string) $rem['value']);
+                                    break;
+                                }
+                            }
+                            if ($fallbackName === $policy['default_actor_label']) {
+                                foreach ($entries as $rem) {
+                                    if (($rem['status'] ?? '') !== PlayerCharacter::STATUS_HISTORICAL && trim((string) ($rem['value'] ?? '')) !== '') {
+                                        $fallbackName = trim((string) $rem['value']);
+                                        break;
+                                    }
+                                }
+                            }
+                            $character->name = mb_substr($fallbackName, 0, 64);
+                        }
+
+                        // Precisely remove synchronized misjudgment records from npc_character_knowledge
+                        $candidates = NpcCharacterKnowledge::query()
+                            ->where('world_id', $worldId)
+                            ->where('target_character_id', $characterId)
+                            ->where(static function ($q): void {
+                                $q->where('is_suspected', true)
+                                    ->orWhere('fact_category', 'suspicion');
+                            })
+                            ->get(['id', 'fact_content']);
+
+                        $deleteIds = [];
+                        foreach ($candidates as $cand) {
+                            if ($matchedValue !== '' && mb_stripos((string) $cand->fact_content, $matchedValue) !== false) {
+                                $deleteIds[] = (string) $cand->id;
+                            }
+                        }
+                        if ($deleteIds !== []) {
+                            NpcCharacterKnowledge::query()->whereIn('id', $deleteIds)->delete();
+                        }
+                    }
+
+                    if ($section === 'visible_equipment') {
+                        $vis['visible_equipment'] = $entries;
+                        $character->visibility_profile = $vis;
+                    } else {
+                        $card[$section] = $entries;
+                        $character->identity_card = $card;
+                    }
+
+                    $character->suspected_fields = $suspectedFields;
+                    $character->card_history = $history;
+                    $character->save();
+
+                    return $character->refresh()->toContractArray();
+                });
+            },
+        );
+
+        return $this->enrichCharactersWithAssets([$contract], $worldId)[0];
     }
 
     /**

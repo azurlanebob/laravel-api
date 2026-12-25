@@ -69,6 +69,8 @@ Route::prefix('v1')->group(function (): void {
         ->where('id', '[A-Za-z0-9]{10,32}');
     Route::post('/characters/{id}/activate', [CharacterController::class, 'activate'])
         ->where('id', '[A-Za-z0-9]{10,32}');
+    Route::post('/characters/{id}/suspected-entries/resolve', [CharacterController::class, 'resolveSuspectedEntry'])
+        ->where('id', '[A-Za-z0-9]{10,32}');
 
     Route::get('/characters/{id}/assets', [EconomyController::class, 'characterAssets'])
         ->where('id', '[A-Za-z0-9]{10,32}');

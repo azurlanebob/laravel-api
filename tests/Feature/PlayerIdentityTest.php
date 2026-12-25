@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\PlayerIdentity\Models\NpcCharacterKnowledge;
 use App\Modules\PlayerIdentity\Models\PlayerCharacter;
 use App\Modules\PlayerIdentity\Services\PlayerCharacterService;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
@@ -197,6 +198,7 @@ final class PlayerIdentityTest extends TestCase
         $this->assertSame('亞瑟', $updated1['identity_card']['names'][0]['value']);
         $this->assertSame('confirmed', $updated1['identity_card']['names'][0]['status']);
         $this->assertSame(1100, $updated1['identity_card']['names'][0]['recorded_star_time']['year']);
+        $this->assertCount(0, $updated1['identity_card']['titles']);
 
         // Claiming a second conflicting name preserves both and marks the conflict as suspected
         $updated2 = $service->appendStoryCardEvent('user-story-1', $charId, 'name', '雷歐');
@@ -352,5 +354,203 @@ final class PlayerIdentityTest extends TestCase
             'starting_location' => '太空船艦橋',
             'starting_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 8, 'minute' => 0],
         ], $headers)->assertStatus(422);
+    }
+
+    public function test_player_can_keep_or_delete_suspected_entries_while_confirmed_and_historical_stay_locked(): void
+    {
+        $ownerHeaders = ['X-User-Sub' => 'user-bob38', 'X-User-Name' => 'Owner'];
+        $otherHeaders = ['X-User-Sub' => 'user-other', 'X-User-Name' => 'Other'];
+
+        $char = PlayerCharacter::query()->create([
+            'id' => '01JBOB38CHAR00000000000001',
+            'user_sub' => 'user-bob38',
+            'world_id' => 'world_medieval',
+            'name' => '支亞',
+            'is_active' => true,
+            'visibility_profile' => [
+                'race' => '人類',
+                'body_type' => '勻稱',
+                'appearance_notes' => '小麥色皮膚',
+                'visible_equipment' => [
+                    ['value' => '弓', 'status' => 'confirmed'],
+                    ['value' => '坦露的胸膛', 'status' => 'suspected', 'note' => '外觀誤判'],
+                ],
+            ],
+            'identity_card' => [
+                'names' => [
+                    ['value' => '支亞', 'status' => 'suspected', 'note' => '故事中自報姓名'],
+                ],
+                'origins' => [
+                    ['value' => '森林部族', 'status' => 'confirmed'],
+                ],
+                'titles' => [
+                    ['value' => '森林部族族長之女', 'status' => 'confirmed'],
+                    ['value' => '被強暴而沒有穿衣服', 'status' => 'suspected', 'note' => '說詞或外觀存在疑點'],
+                    ['value' => '舊港守夜人', 'status' => 'historical'],
+                ],
+                'skills' => [],
+                'passives' => [],
+                'items' => [],
+                'backstory' => '',
+            ],
+            'suspected_fields' => [
+                'name' => ['支亞'],
+                'titles' => ['被強暴而沒有穿衣服'],
+                'visible_equipment' => ['坦露的胸膛'],
+            ],
+            'card_history' => [
+                [
+                    'id' => '01HISTNAME0000000000000001',
+                    'field' => 'name',
+                    'value' => '支亞',
+                    'star_time' => ['year' => 1101, 'month' => 1, 'day' => 29, 'hour' => 14, 'minute' => 30],
+                    'star_timestamp' => 570804870,
+                    'suspected' => true,
+                    'source' => 'story_dialogue',
+                ],
+                [
+                    'id' => '01HISTTITLE000000000000002',
+                    'field' => 'titles',
+                    'value' => '被強暴而沒有穿衣服',
+                    'star_time' => ['year' => 1101, 'month' => 1, 'day' => 29, 'hour' => 14, 'minute' => 34],
+                    'star_timestamp' => 570804874,
+                    'suspected' => true,
+                    'source' => 'story_dialogue',
+                ],
+            ],
+        ]);
+
+        // Seed NPC knowledge: one normal memory, two synchronized misjudgment suspicion memories
+        NpcCharacterKnowledge::query()->create([
+            'id' => '01KNOWLEDGE000000000000001',
+            'world_id' => 'world_medieval',
+            'npc_id' => 'npc-knight',
+            'target_character_id' => $char->id,
+            'visibility' => 'character',
+            'fact_category' => 'identity',
+            'fact_content' => '自稱名為「支亞」',
+            'source_type' => 'self_disclosed',
+            'source_actor_name' => '支亞',
+            'learned_at' => now(),
+            'learned_star_time' => ['year' => 1101, 'month' => 1, 'day' => 29, 'hour' => 14, 'minute' => 30],
+            'learned_star_timestamp' => 570804870,
+            'is_suspected' => true,
+        ]);
+        NpcCharacterKnowledge::query()->create([
+            'id' => '01KNOWLEDGE000000000000002',
+            'world_id' => 'world_medieval',
+            'npc_id' => 'npc-knight',
+            'target_character_id' => $char->id,
+            'visibility' => 'character',
+            'fact_category' => 'suspicion',
+            'fact_content' => '自稱頭銜「被強暴而沒有穿衣服」令人起疑',
+            'source_type' => 'observed',
+            'source_actor_name' => '流浪劍士・雷恩',
+            'learned_at' => now(),
+            'learned_star_time' => ['year' => 1101, 'month' => 1, 'day' => 29, 'hour' => 14, 'minute' => 34],
+            'learned_star_timestamp' => 570804874,
+            'is_suspected' => true,
+        ]);
+        NpcCharacterKnowledge::query()->create([
+            'id' => '01KNOWLEDGE000000000000003',
+            'world_id' => 'world_medieval',
+            'npc_id' => 'npc-innkeeper',
+            'target_character_id' => $char->id,
+            'visibility' => 'character',
+            'fact_category' => 'identity',
+            'fact_content' => '提及出身背景為「森林部族」',
+            'source_type' => 'self_disclosed',
+            'source_actor_name' => '支亞',
+            'learned_at' => now(),
+            'learned_star_time' => ['year' => 1101, 'month' => 1, 'day' => 29, 'hour' => 14, 'minute' => 0],
+            'learned_star_timestamp' => 570804840,
+            'is_suspected' => false,
+        ]);
+
+        // 1. Confirmed and historical entries remain strictly locked (403)
+        $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'titles',
+            'value' => '森林部族族長之女',
+            'action' => 'delete',
+        ], $ownerHeaders)->assertStatus(403)->assertJsonPath('code', 'IDENTITY_CARD_LOCKED');
+
+        $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'titles',
+            'value' => '舊港守夜人',
+            'action' => 'keep',
+        ], $ownerHeaders)->assertStatus(403)->assertJsonPath('code', 'IDENTITY_CARD_LOCKED');
+
+        // 2. Ownership isolation (404)
+        $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'titles',
+            'value' => '被強暴而沒有穿衣服',
+            'action' => 'delete',
+        ], $otherHeaders)->assertStatus(404);
+
+        // 3. Keep suspected name "支亞" -> becomes confirmed, does NOT wipe NPC's suspected knowledge (decoupled)
+        $keepRes = $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'names',
+            'value' => '支亞',
+            'action' => 'keep',
+        ], $ownerHeaders)->assertOk();
+
+        $keepRes
+            ->assertJsonPath('data.identity_card.names.0.value', '支亞')
+            ->assertJsonPath('data.identity_card.names.0.status', 'confirmed');
+        $this->assertArrayNotHasKey('name', $keepRes->json('data.suspected_fields') ?? []);
+        $this->assertDatabaseHas('npc_character_knowledge', ['id' => '01KNOWLEDGE000000000000001']);
+
+        // 4. Delete misjudged suspected title "被強暴而沒有穿衣服" -> permanently deleted from card, history, suspected_fields, and matching NPC suspicion
+        $delTitleRes = $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'titles',
+            'value' => '被強暴而沒有穿衣服',
+            'action' => 'delete',
+        ], $ownerHeaders)->assertOk();
+
+        $titles = array_column($delTitleRes->json('data.identity_card.titles'), 'value');
+        $this->assertSame(['森林部族族長之女', '舊港守夜人'], $titles);
+        $this->assertArrayNotHasKey('titles', $delTitleRes->json('data.suspected_fields') ?? []);
+        $historyIds = array_column($delTitleRes->json('data.card_history'), 'id');
+        $this->assertNotContains('01HISTTITLE000000000000002', $historyIds);
+        $this->assertDatabaseMissing('npc_character_knowledge', ['id' => '01KNOWLEDGE000000000000002']);
+        $this->assertDatabaseHas('npc_character_knowledge', ['id' => '01KNOWLEDGE000000000000003']);
+
+        // 5. Delete suspected visible_equipment "坦露的胸膛"
+        $delEquipRes = $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'visible_equipment',
+            'value' => '坦露的胸膛',
+            'action' => 'delete',
+        ], $ownerHeaders)->assertOk();
+        $this->assertCount(1, $delEquipRes->json('data.visibility_profile.visible_equipment'));
+        $this->assertSame('弓', $delEquipRes->json('data.visibility_profile.visible_equipment.0.value'));
+
+        // 6. Deleting a suspected name that matches player_characters.name falls back to default 無名旅人
+        $char2 = PlayerCharacter::query()->create([
+            'id' => '01JBOB38CHAR00000000000002',
+            'user_sub' => 'user-bob38',
+            'world_id' => 'world_medieval',
+            'name' => '誤判名字',
+            'is_active' => false,
+            'visibility_profile' => ['race' => '人類', 'visible_equipment' => []],
+            'identity_card' => [
+                'names' => [['value' => '誤判名字', 'status' => 'suspected']],
+                'origins' => [],
+                'titles' => [],
+                'skills' => [],
+                'passives' => [],
+                'items' => [],
+                'backstory' => '',
+            ],
+            'suspected_fields' => ['name' => ['誤判名字']],
+            'card_history' => [],
+        ]);
+        $delNameRes = $this->postJson("/v1/characters/{$char2->id}/suspected-entries/resolve", [
+            'section' => 'names',
+            'value' => '誤判名字',
+            'action' => 'delete',
+        ], $ownerHeaders)->assertOk();
+        $delNameRes
+            ->assertJsonPath('data.name', '無名旅人')
+            ->assertJsonCount(0, 'data.identity_card.names');
     }
 }
