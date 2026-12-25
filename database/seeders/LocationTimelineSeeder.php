@@ -221,5 +221,73 @@ final class LocationTimelineSeeder extends Seeder
 
         // Backfill acquired world_entity_states for trackable items seeded before migration 000017.
         (new EconomySeeder)->backfillMissingAcquiredStates($now);
+
+        // Seed baseline NPC location-time presence timeline entries for initial world residents.
+        $this->seedInitialNpcTimeline($now);
+    }
+
+    public function seedInitialNpcTimeline($now = null): void
+    {
+        if (! Schema::hasTable('world_entity_states')) {
+            return;
+        }
+        $now ??= now('UTC');
+        $residents = [
+            [
+                'id' => '01JFNPCINIT000000000000001',
+                'entity_id' => 'npc-innkeeper',
+                'location_id' => 'loc-harbor-tavern',
+                'location' => '港邊酒館',
+                'presence_status' => 'anchored',
+                'summary_en' => 'Innkeeper · Irene tends the bar at Harbor Tavern.',
+                'summary_original' => '老闆娘・艾琳在港邊酒館內照料吧台。',
+            ],
+            [
+                'id' => '01JFNPCINIT000000000000002',
+                'entity_id' => 'npc-knight',
+                'location_id' => 'loc-harbor-tavern',
+                'location' => '港邊酒館',
+                'presence_status' => 'anchored',
+                'summary_en' => 'Wandering Blade · Raine rests quietly at a corner table in Harbor Tavern.',
+                'summary_original' => '流浪劍士・雷恩在港邊酒館角落靜靜休憩。',
+            ],
+        ];
+
+        foreach ($residents as $res) {
+            $exists = DB::table('world_entity_states')
+                ->where('world_id', World::DEFAULT_WORLD_ID)
+                ->where('entity_type', 'npc')
+                ->where('entity_id', $res['entity_id'])
+                ->where('effective_star_timestamp', 0)
+                ->exists();
+            if ($exists) {
+                continue;
+            }
+            DB::table('world_entity_states')->insert([
+                'id' => $res['id'],
+                'world_id' => World::DEFAULT_WORLD_ID,
+                'entity_type' => 'npc',
+                'entity_id' => $res['entity_id'],
+                'status' => 'present',
+                'prerequisite_status' => 'alive',
+                'state_payload' => json_encode([
+                    'location_id' => $res['location_id'],
+                    'location' => $res['location'],
+                    'presence_status' => $res['presence_status'],
+                    'companion_character_id' => '',
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'summary_en' => $res['summary_en'],
+                'summary_original' => $res['summary_original'],
+                'summary_translations' => json_encode([
+                    'en' => $res['summary_en'],
+                    'zh-TW' => $res['summary_original'],
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'source_locale' => 'zh-TW',
+                'is_major_event' => false,
+                'effective_star_time' => json_encode(['year' => 0, 'month' => 1, 'day' => 1, 'hour' => 0, 'minute' => 0]),
+                'effective_star_timestamp' => 0,
+                'created_at' => $now,
+            ]);
+        }
     }
 }
