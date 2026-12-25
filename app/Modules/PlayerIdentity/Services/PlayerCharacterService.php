@@ -819,8 +819,9 @@ final class PlayerCharacterService
     }
 
     /**
-     * Resolve a player's suspected entry: either confirm ("keep") or permanently delete ("delete") a misjudgment.
-     * Confirmed and historical entries remain strictly read-only locked (403).
+     * Resolve a player's suspected entry (keep or delete) or delete an active confirmed note
+     * in private identity card sections (names, origins, titles, skills, passives, items).
+     * Confirmed visible_equipment and all historical entries remain strictly read-only locked (403).
      *
      * @param  array{section: string, value: string, action: string}  $input
      * @return array<string, mixed>
@@ -833,12 +834,14 @@ final class PlayerCharacterService
         $section = trim((string) ($input['section'] ?? ''));
         $rawValue = trim((string) ($input['value'] ?? ''));
         $action = trim((string) ($input['action'] ?? ''));
+        $privateNoteSections = ['names', 'origins', 'titles', 'skills', 'passives', 'items'];
+        $allowConfirmedDelete = $action === 'delete' && in_array($section, $privateNoteSections, true);
 
         $contract = $this->tracer->traceChild(
             'tidb.player_characters.resolve_suspected',
             ['db.system' => 'mysql', 'db.operation' => 'UPDATE', 'db.sql.table' => 'player_characters'],
-            function () use ($userSub, $characterId, $worldId, $section, $rawValue, $action): array {
-                return DB::transaction(function () use ($userSub, $characterId, $worldId, $section, $rawValue, $action): array {
+            function () use ($userSub, $characterId, $worldId, $section, $rawValue, $action, $allowConfirmedDelete): array {
+                return DB::transaction(function () use ($userSub, $characterId, $worldId, $section, $rawValue, $action, $allowConfirmedDelete): array {
                     $character = PlayerCharacter::query()
                         ->where('id', $characterId)
                         ->where('user_sub', $userSub)
@@ -858,13 +861,22 @@ final class PlayerCharacterService
                         ? PlayerCharacter::normalizeEntryList($vis['visible_equipment'] ?? [])
                         : PlayerCharacter::normalizeEntryList($card[$section] ?? []);
 
+                    $isEligible = static function (string $status) use ($allowConfirmedDelete): bool {
+                        if ($status === PlayerCharacter::STATUS_SUSPECTED) {
+                            return true;
+                        }
+
+                        return $allowConfirmedDelete && $status === PlayerCharacter::STATUS_CONFIRMED;
+                    };
+
                     $targetLower = mb_strtolower($rawValue);
                     $matchIdx = null;
                     $lockedFound = false;
 
                     foreach ($entries as $idx => $entry) {
                         $entryVal = trim((string) ($entry['value'] ?? ''));
-                        if ($entryVal === $rawValue && ($entry['status'] ?? '') === PlayerCharacter::STATUS_SUSPECTED) {
+                        $entryStatus = (string) ($entry['status'] ?? '');
+                        if ($entryVal === $rawValue && $isEligible($entryStatus)) {
                             $matchIdx = $idx;
                             break;
                         }
@@ -875,7 +887,8 @@ final class PlayerCharacterService
                             if (mb_strtolower($entryVal) !== $targetLower) {
                                 continue;
                             }
-                            if (($entry['status'] ?? '') === PlayerCharacter::STATUS_SUSPECTED) {
+                            $entryStatus = (string) ($entry['status'] ?? '');
+                            if ($isEligible($entryStatus)) {
                                 $matchIdx = $idx;
                                 break;
                             }
@@ -886,13 +899,13 @@ final class PlayerCharacterService
                     if ($matchIdx === null) {
                         if ($lockedFound) {
                             throw new SuspectedEntryResolutionException(
-                                '已確認或過往的身分紀錄受星歷時間軸唯讀保護，僅「疑似」待確認項目可由本人裁決。',
+                                '公開外觀裝備與過往經歷受星歷時間軸唯讀保護，僅「疑似」項目或個人身份筆記中的誤判紀錄可進行刪除。',
                                 'IDENTITY_CARD_LOCKED',
                                 403,
                             );
                         }
                         throw new SuspectedEntryResolutionException(
-                            '找不到對應的待確認身分紀錄。',
+                            '找不到對應的身份紀錄。',
                             'SUSPECTED_ENTRY_NOT_FOUND',
                             404,
                         );

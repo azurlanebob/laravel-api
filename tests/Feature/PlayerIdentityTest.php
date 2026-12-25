@@ -385,12 +385,15 @@ final class PlayerIdentityTest extends TestCase
                 ],
                 'titles' => [
                     ['value' => '森林部族族長之女', 'status' => 'confirmed'],
+                    ['value' => '支亞', 'status' => 'confirmed'],
                     ['value' => '被強暴而沒有穿衣服', 'status' => 'suspected', 'note' => '說詞或外觀存在疑點'],
                     ['value' => '舊港守夜人', 'status' => 'historical'],
                 ],
                 'skills' => [],
                 'passives' => [],
-                'items' => [],
+                'items' => [
+                    ['value' => '兩名女戰士護衛', 'status' => 'confirmed'],
+                ],
                 'backstory' => '',
             ],
             'suspected_fields' => [
@@ -467,10 +470,22 @@ final class PlayerIdentityTest extends TestCase
             'is_suspected' => false,
         ]);
 
-        // 1. Confirmed and historical entries remain strictly locked (403)
+        // 1. Confirmed visible_equipment, historical entries, and keep on confirmed remain strictly locked (403)
+        $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'visible_equipment',
+            'value' => '弓',
+            'action' => 'delete',
+        ], $ownerHeaders)->assertStatus(403)->assertJsonPath('code', 'IDENTITY_CARD_LOCKED');
+
         $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
             'section' => 'titles',
             'value' => '森林部族族長之女',
+            'action' => 'keep',
+        ], $ownerHeaders)->assertStatus(403)->assertJsonPath('code', 'IDENTITY_CARD_LOCKED');
+
+        $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'titles',
+            'value' => '舊港守夜人',
             'action' => 'delete',
         ], $ownerHeaders)->assertStatus(403)->assertJsonPath('code', 'IDENTITY_CARD_LOCKED');
 
@@ -508,12 +523,30 @@ final class PlayerIdentityTest extends TestCase
         ], $ownerHeaders)->assertOk();
 
         $titles = array_column($delTitleRes->json('data.identity_card.titles'), 'value');
-        $this->assertSame(['森林部族族長之女', '舊港守夜人'], $titles);
+        $this->assertSame(['森林部族族長之女', '支亞', '舊港守夜人'], $titles);
         $this->assertArrayNotHasKey('titles', $delTitleRes->json('data.suspected_fields') ?? []);
         $historyIds = array_column($delTitleRes->json('data.card_history'), 'id');
         $this->assertNotContains('01HISTTITLE000000000000002', $historyIds);
         $this->assertDatabaseMissing('npc_character_knowledge', ['id' => '01KNOWLEDGE000000000000002']);
         $this->assertDatabaseHas('npc_character_knowledge', ['id' => '01KNOWLEDGE000000000000003']);
+
+        // 4b. Delete legacy confirmed misjudgments in private identity_card sections (BOB-38 Option 2)
+        $delConfirmedTitleRes = $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'titles',
+            'value' => '支亞',
+            'action' => 'delete',
+        ], $ownerHeaders)->assertOk();
+        $this->assertSame(
+            ['森林部族族長之女', '舊港守夜人'],
+            array_column($delConfirmedTitleRes->json('data.identity_card.titles'), 'value'),
+        );
+
+        $delConfirmedItemRes = $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
+            'section' => 'items',
+            'value' => '兩名女戰士護衛',
+            'action' => 'delete',
+        ], $ownerHeaders)->assertOk();
+        $this->assertCount(0, $delConfirmedItemRes->json('data.identity_card.items'));
 
         // 5. Delete suspected visible_equipment "坦露的胸膛"
         $delEquipRes = $this->postJson("/v1/characters/{$char->id}/suspected-entries/resolve", [
