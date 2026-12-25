@@ -6,9 +6,13 @@ namespace App\Modules\ChatHotPath\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
-final class NpcAvatar extends Model
+final class ActorAvatar extends Model
 {
-    protected $table = 'npc_avatars';
+    public const string ACTOR_TYPE_NPC = 'npc';
+
+    public const string ACTOR_TYPE_CHARACTER = 'character';
+
+    protected $table = 'actor_avatars';
 
     protected $keyType = 'string';
 
@@ -19,7 +23,8 @@ final class NpcAvatar extends Model
     protected $fillable = [
         'id',
         'world_id',
-        'npc_id',
+        'actor_type',
+        'actor_id',
         'effective_star_time',
         'effective_star_timestamp',
         'image_url',
@@ -40,9 +45,43 @@ final class NpcAvatar extends Model
     }
 
     /**
+     * Resolve the causally safe avatar URL at `asOfStarTimestamp` from an avatar timeline.
+     *
+     * @param  iterable<int, ActorAvatar>  $avatars
+     */
+    public static function resolveUrlAt(iterable $avatars, int $asOfStarTimestamp): ?string
+    {
+        $bestTs = -1;
+        $bestId = '';
+        $bestUrl = null;
+
+        foreach ($avatars as $entry) {
+            $effTs = (int) ($entry->effective_star_timestamp ?? 0);
+            if ($asOfStarTimestamp >= 0 && $effTs > $asOfStarTimestamp) {
+                continue;
+            }
+            $url = trim((string) ($entry->image_url ?? ''));
+            if ($url === '') {
+                continue;
+            }
+            $entryId = (string) $entry->id;
+            if ($bestUrl === null || $effTs > $bestTs || ($effTs === $bestTs && strcmp($entryId, $bestId) > 0)) {
+                $bestTs = $effTs;
+                $bestId = $entryId;
+                $bestUrl = $url;
+            }
+        }
+
+        return $bestUrl;
+    }
+
+    /**
      * @return array{
      *     id: string,
-     *     npc_id: string,
+     *     world_id: string,
+     *     actor_type: string,
+     *     actor_id: string,
+     *     npc_id?: string,
      *     effective_star_time: ?array<string, mixed>,
      *     effective_star_timestamp: int,
      *     image_url: string,
@@ -54,9 +93,14 @@ final class NpcAvatar extends Model
      */
     public function toApiArray(): array
     {
-        return [
+        $actorType = (string) ($this->actor_type ?: self::ACTOR_TYPE_NPC);
+        $actorId = (string) $this->actor_id;
+
+        $payload = [
             'id' => (string) $this->id,
-            'npc_id' => (string) $this->npc_id,
+            'world_id' => (string) ($this->world_id ?: 'world_medieval'),
+            'actor_type' => $actorType,
+            'actor_id' => $actorId,
             'effective_star_time' => is_array($this->effective_star_time) ? $this->effective_star_time : null,
             'effective_star_timestamp' => (int) ($this->effective_star_timestamp ?? 0),
             'image_url' => (string) $this->image_url,
@@ -65,5 +109,11 @@ final class NpcAvatar extends Model
             'source_message_id' => $this->source_message_id !== null ? (string) $this->source_message_id : null,
             'created_at' => $this->created_at?->toIso8601String(),
         ];
+
+        if ($actorType === self::ACTOR_TYPE_NPC) {
+            $payload['npc_id'] = $actorId;
+        }
+
+        return $payload;
     }
 }
