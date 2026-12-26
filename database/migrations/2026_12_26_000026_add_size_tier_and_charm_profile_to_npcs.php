@@ -24,7 +24,7 @@ return new class extends Migration
                     $table->string('size_tier', 16)->default('medium')->after('body_type');
                 }
                 if (! Schema::hasColumn('npcs', 'base_allure')) {
-                    $table->unsignedSmallInteger('base_allure')->nullable()->after('suspicion_level');
+                    $table->unsignedSmallInteger('base_allure')->nullable()->after('size_tier');
                 }
                 if (! Schema::hasColumn('npcs', 'base_presence')) {
                     $table->unsignedSmallInteger('base_presence')->nullable()->after('base_allure');
