@@ -313,9 +313,14 @@ final class EconomyService
                     'category' => (string) ($item['category'] ?? ($matched?->category ?? 'narrative')),
                     'quantity' => 1,
                     'item_status' => $status,
-                    'instance_stats' => ! empty($item['was_downgraded'])
-                        ? ['starter_tier' => 1, 'downgraded' => true]
-                        : ['starter_tier' => 1],
+                    'instance_stats' => array_filter([
+                        'starter_tier' => 1,
+                        'downgraded' => ! empty($item['was_downgraded']) ? true : null,
+                        'is_heirloom' => ! empty($item['is_heirloom']) || ($item['category'] ?? '') === 'heirloom' ? true : null,
+                        'base_value_copper' => isset($item['base_value_copper']) && (int) $item['base_value_copper'] > 0
+                            ? (int) $item['base_value_copper']
+                            : null,
+                    ], static fn ($v): bool => $v !== null),
                     'acquired_star_timestamp' => $starTs,
                     'updated_star_timestamp' => $starTs,
                     'is_trackable' => true,

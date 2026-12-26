@@ -37,6 +37,7 @@ final class PlayerCharacterService
      */
     public const array APPEARANCE_TEMPLATES = [
         'ordinary' => '一般長相',
+        'stunning' => '出眾容貌，清冽絕美令人過目難忘',
         'travel_worn' => '風塵僕僕的旅裝，神色平靜',
         'noble_refined' => '衣著整潔考究、舉止帶著微光般的貴氣',
         'mysterious_hooded' => '身披深色兜帽斗篷，神態低調難測',
@@ -446,8 +447,9 @@ final class PlayerCharacterService
             if ($origName === '' || $this->containsForbiddenConcept($origName.' '.$origEN, $pack)) {
                 continue;
             }
+            $isHeirloom = ! empty($rawEq['is_heirloom']) || (($rawEq['category'] ?? '') === 'heirloom');
             $reqTier = max(1, (int) ($rawEq['requested_tier'] ?? 1));
-            $wasDowngraded = $reqTier > $maxTier || ! empty($rawEq['was_downgraded']);
+            $wasDowngraded = ! $isHeirloom && ($reqTier > $maxTier || ! empty($rawEq['was_downgraded']));
             $finalName = $origName;
             $finalEN = $origEN;
             if ($wasDowngraded) {
@@ -461,7 +463,11 @@ final class PlayerCharacterService
                 'name' => mb_substr($finalName, 0, 120),
                 'name_en' => mb_substr($finalEN, 0, 120),
                 'translations' => is_array($rawEq['translations'] ?? null) ? $rawEq['translations'] : [],
-                'category' => (string) ($rawEq['category'] ?? 'narrative'),
+                'category' => $isHeirloom && ! in_array(($rawEq['category'] ?? ''), ['weapon', 'armor'], true)
+                    ? 'heirloom'
+                    : (string) ($rawEq['category'] ?? 'narrative'),
+                'is_heirloom' => $isHeirloom,
+                'base_value_copper' => max(0, (int) ($rawEq['base_value_copper'] ?? 0)),
                 'was_downgraded' => $wasDowngraded,
             ];
 
@@ -569,10 +575,16 @@ final class PlayerCharacterService
             'origin_label' => $originLabel,
             'equipped_items' => array_map(static fn (array $i): array => [
                 'name' => $i['name'],
+                'category' => (string) ($i['category'] ?? 'narrative'),
+                'is_heirloom' => (bool) ($i['is_heirloom'] ?? false),
+                'base_value_copper' => (int) ($i['base_value_copper'] ?? 0),
                 'was_downgraded' => (bool) $i['was_downgraded'],
             ], $equippedItems),
             'carried_items' => array_map(static fn (array $i): array => [
                 'name' => $i['name'],
+                'category' => (string) ($i['category'] ?? 'narrative'),
+                'is_heirloom' => (bool) ($i['is_heirloom'] ?? false),
+                'base_value_copper' => (int) ($i['base_value_copper'] ?? 0),
                 'was_downgraded' => (bool) $i['was_downgraded'],
             ], $carriedItems),
             'wallet_copper' => $walletCopper,
@@ -1212,7 +1224,109 @@ final class PlayerCharacterService
             ? $this->economy->attachAssetsToCharacters($contracts, $worldId)
             : $contracts;
 
-        return $this->attachAvatarsToCharacters($enriched);
+        $enriched = $this->attachAvatarsToCharacters($enriched);
+
+        return $this->attachNarrativeImpressions($enriched, $worldId);
+    }
+
+    /**
+     * Compute qualitative, zero-jargon read-only impression labels for the player's own card.
+     * Numbers, percentages, and internal scores are strictly omitted.
+     *
+     * @param  list<array<string, mixed>>  $contracts
+     * @return list<array<string, mixed>>
+     */
+    private function attachNarrativeImpressions(array $contracts, string $worldId): array
+    {
+        $pack = $this->worldPacks?->getInternalWorldPack($worldId);
+        $races = is_array($pack['races'] ?? null) ? $pack['races'] : [];
+
+        foreach ($contracts as &$c) {
+            $vis = is_array($c['visibility_profile'] ?? null) ? $c['visibility_profile'] : [];
+            $card = is_array($c['identity_card'] ?? null) ? $c['identity_card'] : [];
+            $raceLabel = mb_strtolower(trim((string) ($vis['race'] ?? '')));
+            $allureScore = 50;
+            $presenceScore = 50;
+            $threatScore = 45;
+            foreach ($races as $r) {
+                if (! is_array($r)) {
+                    continue;
+                }
+                $rLabel = mb_strtolower(trim((string) ($r['label'] ?? '')));
+                $rKey = mb_strtolower(trim((string) ($r['key'] ?? '')));
+                if ($raceLabel !== '' && ($raceLabel === $rLabel || $raceLabel === $rKey)) {
+                    $allureScore = (int) ($r['base_allure'] ?? $allureScore);
+                    $presenceScore = (int) ($r['base_presence'] ?? $presenceScore);
+                    $threatScore = (int) ($r['base_threat'] ?? $threatScore);
+                    break;
+                }
+            }
+
+            $tpl = mb_strtolower(trim((string) ($vis['appearance_template'] ?? ($c['appearance_template'] ?? ''))));
+            $notes = mb_strtolower(trim((string) ($vis['appearance_notes'] ?? '').' '.(string) ($vis['appearance_notes_en'] ?? '')));
+            $body = mb_strtolower(trim((string) ($vis['body_type'] ?? '')));
+
+            if ($tpl === 'stunning' || str_contains($notes, '絕美') || str_contains($notes, '出眾容貌') || str_contains($notes, 'stunning')) {
+                $allureScore += 18;
+            } elseif (in_array($tpl, ['noble_refined', 'elegant'], true) || str_contains($notes, '貴氣') || str_contains($notes, '優雅') || str_contains($notes, 'refined')) {
+                $allureScore += 9;
+                $presenceScore += 8;
+            } elseif (in_array($tpl, ['travel_worn', 'rugged_mercenary', 'rugged'], true)) {
+                $allureScore -= 3;
+            }
+
+            if (str_contains($body, '壯碩') || str_contains($body, 'muscular') || str_contains($body, '高大結實') || str_contains($body, 'tall')) {
+                $threatScore += 12;
+            }
+
+            $eqParts = [];
+            foreach (is_array($vis['visible_equipment'] ?? null) ? $vis['visible_equipment'] : [] as $eq) {
+                if (is_array($eq) && (($eq['status'] ?? '') !== 'historical') && ! empty($eq['value'])) {
+                    $eqParts[] = mb_strtolower((string) $eq['value']);
+                }
+            }
+            foreach (is_array($c['inventories'] ?? null) ? $c['inventories'] : [] as $inv) {
+                if (is_array($inv) && (($inv['item_status'] ?? '') === 'equipped')) {
+                    $eqParts[] = mb_strtolower((string) ($inv['display_name'] ?? $inv['original_name'] ?? ''));
+                }
+            }
+            $eqText = implode(' ', $eqParts);
+
+            if (preg_match('/劍|刀|斧|槍|弓|法杖|盔甲|板甲|sword|blade|axe|spear|bow|armor|plate/u', $eqText) === 1) {
+                $threatScore += 18;
+            }
+            if (preg_match('/Silk|絲|禮服|紋章|金線|精緻|dress|robe|crest|silk/iu', $notes.' '.$eqText) === 1) {
+                $presenceScore += 8;
+            }
+            foreach (is_array($card['titles'] ?? null) ? $card['titles'] : [] as $t) {
+                if (is_array($t) && ($t['status'] ?? '') === 'confirmed') {
+                    $presenceScore += 8;
+                    break;
+                }
+            }
+
+            $c['narrative_impressions'] = [
+                'demeanor_note' => match (true) {
+                    $allureScore >= 65 => 'striking',
+                    $allureScore >= 55 => 'graceful',
+                    in_array($tpl, ['travel_worn', 'traveler', 'rugged_mercenary', 'rugged'], true) => 'dusty',
+                    default => 'subtle',
+                },
+                'bearing_note' => match (true) {
+                    $presenceScore >= 64 => 'commanding',
+                    $presenceScore >= 55 => 'dignified',
+                    default => 'unassuming',
+                },
+                'martial_note' => match (true) {
+                    $threatScore >= 68 => 'menacing',
+                    $threatScore >= 55 => 'formidable',
+                    default => 'harmless',
+                },
+            ];
+        }
+        unset($c);
+
+        return $contracts;
     }
 
     /**
