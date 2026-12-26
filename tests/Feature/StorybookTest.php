@@ -264,6 +264,8 @@ final class StorybookTest extends TestCase
         $this->assertStringNotContainsString('google-sub-secret-owner-999', $dirJson);
         $this->assertStringNotContainsString('星界禁術', $dirJson);
         $this->assertStringNotContainsString('persona_prompt', $dirJson);
+        $this->assertStringNotContainsString('outward_demeanor', $dirJson);
+        $this->assertStringNotContainsString('inner_motivation', $dirJson);
         $this->assertStringNotContainsString('rpg_class', $dirJson);
         $this->assertStringNotContainsString('birth_star_timestamp', $dirJson);
 
@@ -304,6 +306,8 @@ final class StorybookTest extends TestCase
         $this->assertStringNotContainsString('internal_thought', $fullNpcJson);
         $this->assertStringNotContainsString('life_goal', $fullNpcJson);
         $this->assertStringNotContainsString('surface_persona', $fullNpcJson);
+        $this->assertStringNotContainsString('outward_demeanor', $fullNpcJson);
+        $this->assertStringNotContainsString('inner_motivation', $fullNpcJson);
         $this->assertStringNotContainsString('personality_profile', $fullNpcJson);
         $this->assertStringNotContainsString('visual_prompt', $fullNpcJson);
         $this->assertStringNotContainsString('google-sub-secret-owner-999', $fullNpcJson);

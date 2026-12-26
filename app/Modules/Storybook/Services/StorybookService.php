@@ -326,9 +326,9 @@ final class StorybookService
     }
 
     /**
-     * Strictly strip all internal NPC fields (rpg_class, persona_prompt, speaking_style, life_goal,
-     * short_term_goal, surface_persona, anomalies, personality_profile, visual_seed, appearance_seed_prompt,
-     * age_at_spawn, birth_star_timestamp, natural_lifespan_years, expected_death_star_timestamp).
+     * Strictly strip all internal NPC fields (rpg_class, persona_prompt, speaking_style, outward_demeanor,
+     * inner_motivation, life_goal, short_term_goal, surface_persona, anomalies, personality_profile, visual_seed,
+     * appearance_seed_prompt, age_at_spawn, birth_star_timestamp, natural_lifespan_years, expected_death_star_timestamp).
      *
      * @param  list<ActorAvatar>  $avatars
      * @return array<string, mixed>

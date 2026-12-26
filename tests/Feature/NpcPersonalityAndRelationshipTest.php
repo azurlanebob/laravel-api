@@ -23,7 +23,27 @@ final class NpcPersonalityAndRelationshipTest extends TestCase
             'short_term_goal',
             'surface_persona',
             'anomalies',
+            'outward_demeanor',
+            'inner_motivation',
         ]));
+
+        $innkeeper = DB::table('npcs')->where('id', 'npc-innkeeper')->first();
+        $knight = DB::table('npcs')->where('id', 'npc-knight')->first();
+        $this->assertNotNull($innkeeper);
+        $this->assertNotNull($knight);
+        $this->assertNotEmpty($innkeeper->outward_demeanor);
+        $this->assertNotEmpty($innkeeper->inner_motivation);
+        $this->assertNotEmpty($knight->outward_demeanor);
+        $this->assertNotEmpty($knight->inner_motivation);
+
+        $world = DB::table('worlds')->where('id', 'world_medieval')->first();
+        $this->assertNotNull($world);
+        $genreRules = json_decode((string) $world->genre_rules, true);
+        $residents = collect($genreRules['initial_residents'] ?? [])->keyBy('id');
+        $this->assertNotEmpty($residents->get('npc-innkeeper')['outward_demeanor'] ?? '');
+        $this->assertNotEmpty($residents->get('npc-innkeeper')['inner_motivation'] ?? '');
+        $this->assertNotEmpty($residents->get('npc-knight')['outward_demeanor'] ?? '');
+        $this->assertNotEmpty($residents->get('npc-knight')['inner_motivation'] ?? '');
 
         $this->assertTrue(Schema::hasColumn('npc_character_knowledge', 'visibility'));
 
