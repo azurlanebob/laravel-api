@@ -14,6 +14,8 @@ final class WorldEntityState extends Model
     public const string ENTITY_OBJECT = 'object';
     public const string ENTITY_ITEM = 'item';
     public const string ENTITY_NPC = 'npc';
+    public const string ENTITY_NPC_IDENTITY = 'npc_identity';
+    public const string ENTITY_NPC_APPEARANCE = 'npc_appearance';
     public const string ENTITY_FACTION = 'faction';
 
     protected $table = 'world_entity_states';
