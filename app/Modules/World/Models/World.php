@@ -80,6 +80,7 @@ final class World extends Model
         $visual = is_array($this->visual_pipeline) ? $this->visual_pipeline : [];
         $calendar = is_array($this->calendar_config) ? $this->calendar_config : [];
         $defaultScene = is_array($this->genre_rules['default_scene'] ?? null) ? $this->genre_rules['default_scene'] : [];
+        $spatialConfig = is_array($this->genre_rules['spatial_config'] ?? null) ? $this->genre_rules['spatial_config'] : [];
 
         return [
             'id' => (string) $this->id,
@@ -101,6 +102,7 @@ final class World extends Model
                 'region_id' => (string) ($defaultScene['region_id'] ?? ''),
                 'calendar_id' => (string) ($defaultScene['calendar_id'] ?? ''),
             ],
+            'spatial_config' => $spatialConfig,
             'calendar_config' => $calendar,
             'races' => $races,
             'starting_character_policy' => $policy,

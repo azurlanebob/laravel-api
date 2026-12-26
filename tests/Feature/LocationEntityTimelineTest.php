@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\PlayerIdentity\Support\StarCalendar;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -21,11 +22,29 @@ final class LocationEntityTimelineTest extends TestCase
             'region_id',
             'canonical_name',
             'name',
+            'subtitle',
+            'subtitle_translations',
             'translations',
             'aliases',
             'security_level',
             'traffic_level',
             'environment_type',
+            'location_kind',
+            'building_size',
+            'construction_start_star_timestamp',
+            'built_at_star_timestamp',
+            'map_icon',
+            'center_x',
+            'center_y',
+            'center_z',
+            'min_x',
+            'max_x',
+            'min_y',
+            'max_y',
+            'min_z',
+            'max_z',
+            'chunk_x',
+            'chunk_y',
             'default_status',
             'visual_seed',
             'visual_seed_prompt',
@@ -85,6 +104,11 @@ final class LocationEntityTimelineTest extends TestCase
     public function test_location_state_and_visuals_enforce_star_calendar_causality(): void
     {
         $now = now('UTC');
+        $baseTs = StarCalendar::toTimestamp(['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 0, 'minute' => 0]);
+        $tEarly = $baseTs + 10000;
+        $tFire = $baseTs + 50000;
+        $tLate = $baseTs + 60000;
+
         DB::table('world_entity_states')->insert([
             [
                 'id' => '01JFTIMELINE00000000000001',
@@ -101,7 +125,7 @@ final class LocationEntityTimelineTest extends TestCase
                 ], JSON_UNESCAPED_UNICODE),
                 'source_locale' => 'zh-TW',
                 'is_major_event' => true,
-                'effective_star_timestamp' => 50000,
+                'effective_star_timestamp' => $tFire,
                 'created_at' => $now,
             ],
         ]);
@@ -128,7 +152,7 @@ final class LocationEntityTimelineTest extends TestCase
                 'visual_seed' => 301101,
                 'image_url' => 'https://cdn.azurlane.uk/locations/loc-harbor-tavern/50000_ruins.jpg',
                 'visual_prompt' => 'secret ruins prompt should not leak',
-                'effective_star_timestamp' => 50000,
+                'effective_star_timestamp' => $tFire,
                 'created_at' => $now,
             ],
         ]);
@@ -138,19 +162,19 @@ final class LocationEntityTimelineTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.id', 'loc-blacksmith-forge');
 
-        // Earlier timeline (T = 10000 < 50000) MUST still see intact tavern and initial visual only
-        $early = $this->getJson('/v1/locations/loc-harbor-tavern/state?as_of_star_timestamp=10000&locale=zh-TW')
+        // Earlier timeline (T < fire, after built_at 1050) MUST still see intact tavern and initial visual only
+        $early = $this->getJson("/v1/locations/loc-harbor-tavern/state?as_of_star_timestamp={$tEarly}&locale=zh-TW")
             ->assertOk();
         $early->assertJsonPath('data.status', 'intact');
         $early->assertJsonPath('data.visual_url', 'https://cdn.azurlane.uk/locations/loc-harbor-tavern/0_intact.jpg');
 
-        $earlyVisuals = $this->getJson('/v1/locations/loc-harbor-tavern/visuals?as_of_star_timestamp=10000')
+        $earlyVisuals = $this->getJson("/v1/locations/loc-harbor-tavern/visuals?as_of_star_timestamp={$tEarly}")
             ->assertOk();
         $this->assertCount(1, $earlyVisuals->json('data'));
         $this->assertArrayNotHasKey('visual_prompt', $earlyVisuals->json('data.0'));
 
-        // Later timeline (T = 60000 >= 50000) sees charred ruins & ruins visual
-        $late = $this->getJson('/v1/locations/loc-harbor-tavern/state?as_of_star_timestamp=60000&locale=zh-TW')
+        // Later timeline (T >= fire) sees charred ruins & ruins visual
+        $late = $this->getJson("/v1/locations/loc-harbor-tavern/state?as_of_star_timestamp={$tLate}&locale=zh-TW")
             ->assertOk();
         $late->assertJsonPath('data.status', 'ruins');
         $late->assertJsonPath('data.summary', '一場大火將港邊酒館化為焦黑廢墟。');

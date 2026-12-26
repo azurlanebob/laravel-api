@@ -27,6 +27,8 @@ Route::prefix('v1')->group(function (): void {
         ->where('worldId', '[A-Za-z0-9_-]+');
     Route::get('/worlds/{worldId}/locations', [LocationController::class, 'index'])
         ->where('worldId', '[A-Za-z0-9_-]+');
+    Route::get('/worlds/{worldId}/map', [LocationController::class, 'worldMap'])
+        ->where('worldId', '[A-Za-z0-9_-]+');
     Route::get('/locations/{locationId}/state', [LocationController::class, 'state'])
         ->where('locationId', '[A-Za-z0-9_-]+');
     Route::get('/locations/{locationId}/visuals', [LocationController::class, 'visuals'])
