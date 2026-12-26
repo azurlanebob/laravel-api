@@ -184,4 +184,94 @@ final class AdvancedCharacterCreationTest extends TestCase
             ->assertStatus(403)
             ->assertJsonPath('code', 'IDENTITY_CARD_LOCKED');
     }
+
+    public function test_stunning_template_narrative_impressions_and_heirloom_preservation(): void
+    {
+        $headers = ['X-User-Sub' => 'adv-user-bob44', 'X-User-Name' => 'Test'];
+
+        // 1. Quick-create with 'stunning' appearance template -> read-only narrative_impressions without numbers
+        $quickRes = $this->postJson('/v1/characters', [
+            'race' => '精靈',
+            'gender' => '女性',
+            'body_type' => '纖細',
+            'appearance_template' => 'stunning',
+            'visible_equipment' => ['木製旅杖'],
+            'age' => 110,
+            'starting_star_time' => ['year' => 1100, 'month' => 1, 'day' => 1],
+        ], $headers)->assertCreated();
+
+        $quickRes
+            ->assertJsonPath('data.appearance_template', 'stunning')
+            ->assertJsonPath('data.narrative_impressions.demeanor_note', 'striking');
+
+        // Ensure world_medieval seeded structured race size_tier & base influence
+        $world = World::query()->find('world_medieval');
+        $elf = collect($world?->races ?? [])->firstWhere('key', 'elf');
+        $this->assertSame('medium', $elf['size_tier'] ?? null);
+        $this->assertSame(65, $elf['base_allure'] ?? null);
+
+        // 2. Advanced creation preserves high-value heirloom keepsakes while downgrading high-tier combat weapons
+        $this->app->instance(CreationParserClientInterface::class, new class implements CreationParserClientInterface
+        {
+            public function parseCreation(array $payload): array
+            {
+                return [
+                    'status' => 'ok',
+                    'character_name' => '伊莉雅',
+                    'race' => '人類',
+                    'gender' => '女性',
+                    'body_type' => '勻稱',
+                    'appearance_notes' => '佩戴祖母遺留紅寶石墜飾的銀髮女子',
+                    'appearance_notes_en' => 'silver-haired woman wearing an heirloom ruby pendant',
+                    'origin_label' => '沒落世家',
+                    'equipment' => [
+                        [
+                            'name' => '神聖炎劍',
+                            'name_en' => 'Sacred Flame Sword',
+                            'category' => 'weapon',
+                            'placement' => 'equipped',
+                            'requested_tier' => 5,
+                            'downgraded_name' => '普通的鐵長劍',
+                            'downgraded_name_en' => 'Ordinary Iron Longsword',
+                            'was_downgraded' => true,
+                        ],
+                        [
+                            'name' => '祖母傳家紅寶石墜飾',
+                            'name_en' => 'Grandmother Ruby Heirloom Pendant',
+                            'category' => 'heirloom',
+                            'placement' => 'carried',
+                            'requested_tier' => 4,
+                            'is_heirloom' => true,
+                            'base_value_copper' => 45000,
+                            'was_downgraded' => false,
+                        ],
+                    ],
+                ];
+            }
+        });
+
+        $preview = $this->postJson('/v1/characters/preview', [
+            'description' => '帶著價值不菲的祖母傳家紅寶石墜飾與神聖炎劍的旅人',
+            'locale' => 'zh-TW',
+        ], $headers)->assertOk();
+
+        $preview
+            ->assertJsonPath('data.equipped_items.0.was_downgraded', true)
+            ->assertJsonPath('data.carried_items.0.name', '祖母傳家紅寶石墜飾')
+            ->assertJsonPath('data.carried_items.0.was_downgraded', false)
+            ->assertJsonPath('data.carried_items.0.category', 'heirloom')
+            ->assertJsonPath('data.carried_items.0.base_value_copper', 45000);
+
+        $token = (string) $preview->json('data.preview_token');
+        $confirm = $this->postJson('/v1/characters', [
+            'preview_token' => $token,
+            'age' => 24,
+            'starting_star_time' => ['year' => 1100, 'month' => 4, 'day' => 1],
+        ], $headers)->assertCreated();
+
+        $heirloomInv = collect($confirm->json('data.inventories'))->firstWhere('original_name', '祖母傳家紅寶石墜飾');
+        $this->assertNotNull($heirloomInv);
+        $this->assertSame('heirloom', $heirloomInv['category']);
+        $this->assertSame(45000, $heirloomInv['base_value']);
+    }
 }

@@ -139,7 +139,10 @@ final class InventoryItem extends Model
             'status_label' => self::statusLabel((string) $this->item_status, $locale),
             'instance_stats' => is_array($this->instance_stats) ? $this->instance_stats : [],
             'base_stats' => $template && is_array($template->base_stats) ? $template->base_stats : [],
-            'base_value' => $template ? (int) $template->base_value : 0,
+            'base_value' => max(
+                $template ? (int) $template->base_value : 0,
+                is_array($this->instance_stats) ? (int) ($this->instance_stats['base_value_copper'] ?? 0) : 0,
+            ),
             'is_trackable' => (bool) $this->is_trackable,
             'condition_score' => (int) $this->condition_score,
             'placement_state' => $this->placement_state,
