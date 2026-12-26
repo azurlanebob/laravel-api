@@ -118,6 +118,59 @@
       "region_name": "港邊王領",
       "calendar_id": "orion"
     },
+    "spatial_config": {
+      "unit": "meter",
+      "chunk_size_m": 1000,
+      "season_days": 90,
+      "season_minutes": 129600,
+      "map_ui_theme": "parchment_compass",
+      "scale_tiers": {
+        "indoor_floor": {"width_m": 20, "depth_m": 20, "height_m": 4},
+        "landmark": {"width_m": 200, "depth_m": 200, "height_m": 25},
+        "medium_landmark": {"width_m": 600, "depth_m": 600, "height_m": 40},
+        "outskirts": {"width_m": 1000, "depth_m": 1000, "height_m": 100},
+        "sector": {"width_m": 2000, "depth_m": 2000, "height_m": 180}
+      },
+      "building_seasons": {
+        "small": 1,
+        "medium": 2,
+        "large": 4,
+        "monumental": 8
+      },
+      "travel_speeds": {
+        "walk_m_per_min": 80,
+        "run_m_per_min": 180,
+        "foot_sprint_m_per_min": 330,
+        "carriage_m_per_min": 183,
+        "horse_m_per_min": 300,
+        "warhorse_m_per_min": 360,
+        "draft_horse_m_per_min": 220,
+        "flight_m_per_min": 1000,
+        "sprint_multiplier": 1.5,
+        "sprint_cooldown_minutes": 1440,
+        "carriage_horse_max_ratio": 0.75,
+        "rest_interval_minutes": 120,
+        "rest_duration_minutes": 20,
+        "daily_limit_km": {
+          "walk": 35,
+          "run": 35,
+          "carriage": 65,
+          "horse": 70,
+          "fast_horse": 70,
+          "flight": 400
+        },
+        "camp_overnight_minutes": 480,
+        "terrain_multipliers": {
+          "road": 1.0,
+          "indoor": 1.0,
+          "outdoor_mild": 0.9,
+          "forest": 0.55,
+          "harsh": 0.55,
+          "uphill": 0.5,
+          "flight": 1.0
+        }
+      }
+    },
     "initial_residents": [
       {
         "id": "npc-innkeeper",
@@ -395,7 +448,16 @@
       "base_presence": 25,
       "base_threat": 55,
       "natural_lifespan_years": 20,
-      "lifespan_variance_pct": 25
+      "lifespan_variance_pct": 25,
+      "mobility_defaults": {
+        "is_mountable": false,
+        "can_fly": false,
+        "base_speed_m_per_min": 220,
+        "sprint_multiplier": 1.5,
+        "sprint_max_duration_minutes": 20,
+        "sprint_cooldown_minutes": 1440,
+        "speed_variance_pct": 10
+      }
     },
     {
       "key": "dog",
@@ -411,7 +473,16 @@
       "base_presence": 15,
       "base_threat": 18,
       "natural_lifespan_years": 15,
-      "lifespan_variance_pct": 20
+      "lifespan_variance_pct": 20,
+      "mobility_defaults": {
+        "is_mountable": false,
+        "can_fly": false,
+        "base_speed_m_per_min": 180,
+        "sprint_multiplier": 1.5,
+        "sprint_max_duration_minutes": 15,
+        "sprint_cooldown_minutes": 1440,
+        "speed_variance_pct": 10
+      }
     },
     {
       "key": "horse",
@@ -427,7 +498,16 @@
       "base_presence": 35,
       "base_threat": 42,
       "natural_lifespan_years": 25,
-      "lifespan_variance_pct": 20
+      "lifespan_variance_pct": 20,
+      "mobility_defaults": {
+        "is_mountable": true,
+        "can_fly": false,
+        "base_speed_m_per_min": 300,
+        "sprint_multiplier": 1.5,
+        "sprint_max_duration_minutes": 30,
+        "sprint_cooldown_minutes": 1440,
+        "speed_variance_pct": 10
+      }
     }
   ],
   "occupation_baselines": {

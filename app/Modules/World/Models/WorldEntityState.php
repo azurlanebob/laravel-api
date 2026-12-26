@@ -10,6 +10,7 @@ final class WorldEntityState extends Model
 {
     public const string ENTITY_LOCATION = 'location';
     public const string ENTITY_LOCATION_WEATHER = 'location_weather';
+    public const string ENTITY_LOCATION_TENANCY = 'location_tenancy';
     public const string ENTITY_OBJECT = 'object';
     public const string ENTITY_ITEM = 'item';
     public const string ENTITY_NPC = 'npc';

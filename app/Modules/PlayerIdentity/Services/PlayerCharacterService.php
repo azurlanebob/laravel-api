@@ -653,10 +653,12 @@ final class PlayerCharacterService
                 $visibility = $this->normalizeWhitelistedVisibility($rawVis, $policy);
                 $appearanceTemplate = $visibility['appearance_template'];
                 $identityCard = $this->defaultIdentityCard($startTime, $policy['default_origin_label']);
-                $startingLocation = $this->resolveStartingLocation(
+                $resolvedStart = $this->resolveStartingLocationWithPosition(
                     isset($input['starting_location']) && is_string($input['starting_location']) ? $input['starting_location'] : null,
                     $cleanWorldId,
+                    $startTs,
                 );
+                $startingLocation = $resolvedStart['location'];
 
                 $history = [
                     [
@@ -674,6 +676,7 @@ final class PlayerCharacterService
                     $userSub,
                     $cleanWorldId,
                     $startingLocation,
+                    $resolvedStart,
                     $shouldActivate,
                     $policy,
                     $appearanceTemplate,
@@ -698,6 +701,11 @@ final class PlayerCharacterService
                         'user_sub' => $userSub,
                         'world_id' => $cleanWorldId,
                         'starting_location' => $startingLocation,
+                        'pos_x' => $resolvedStart['pos_x'],
+                        'pos_y' => $resolvedStart['pos_y'],
+                        'pos_z' => $resolvedStart['pos_z'],
+                        'last_heading' => 'north',
+                        'travel_mode' => 'walk',
                         'name' => $policy['default_actor_label'],
                         'is_active' => $shouldActivate,
                         'appearance_template' => $appearanceTemplate,
@@ -1407,11 +1415,17 @@ final class PlayerCharacterService
         $birth = StarCalendar::deriveBirth($startTime, $age);
 
         $starterId = strtoupper((string) Str::ulid());
+        $resolvedStart = $this->resolveStartingLocationWithPosition(null, $policy['world_id'], $startTs);
         $starter = PlayerCharacter::query()->create([
             'id' => $starterId,
             'user_sub' => $userSub,
             'world_id' => $policy['world_id'],
-            'starting_location' => $this->resolveStartingLocation(null, $policy['world_id']),
+            'starting_location' => $resolvedStart['location'],
+            'pos_x' => $resolvedStart['pos_x'],
+            'pos_y' => $resolvedStart['pos_y'],
+            'pos_z' => $resolvedStart['pos_z'],
+            'last_heading' => 'north',
+            'travel_mode' => 'walk',
             'name' => $policy['default_actor_label'],
             'is_active' => true,
             'appearance_template' => $policy['default_appearance_template'],
@@ -1731,15 +1745,18 @@ final class PlayerCharacterService
                     ];
                 }
 
-                $startingLocation = $this->resolveStartingLocation(
+                $resolvedStart = $this->resolveStartingLocationWithPosition(
                     isset($input['starting_location']) && is_string($input['starting_location']) ? $input['starting_location'] : null,
                     $cleanWorldId,
+                    $startTs,
                 );
+                $startingLocation = $resolvedStart['location'];
 
                 $character = DB::transaction(function () use (
                     $userSub,
                     $cleanWorldId,
                     $startingLocation,
+                    $resolvedStart,
                     $shouldActivate,
                     $storedName,
                     $preview,
@@ -1783,6 +1800,11 @@ final class PlayerCharacterService
                         'user_sub' => $userSub,
                         'world_id' => $cleanWorldId,
                         'starting_location' => $startingLocation,
+                        'pos_x' => $resolvedStart['pos_x'],
+                        'pos_y' => $resolvedStart['pos_y'],
+                        'pos_z' => $resolvedStart['pos_z'],
+                        'last_heading' => 'north',
+                        'travel_mode' => 'walk',
                         'name' => $storedName,
                         'is_active' => $shouldActivate,
                         'appearance_template' => 'custom',
@@ -1821,7 +1843,10 @@ final class PlayerCharacterService
         );
     }
 
-    private function resolveStartingLocation(?string $raw, string $worldId): string
+    /**
+     * @return array{location: string, pos_x: int, pos_y: int, pos_z: int}
+     */
+    private function resolveStartingLocationWithPosition(?string $raw, string $worldId, int $startTs): array
     {
         $pack = $this->worldPacks?->getInternalWorldPack($worldId);
         $defaultLocation = trim((string) ($pack['genre_rules']['default_scene']['location'] ?? '港邊酒館'));
@@ -1831,7 +1856,7 @@ final class PlayerCharacterService
 
         $candidate = trim((string) ($raw ?? ''));
         if ($candidate === '') {
-            return $defaultLocation;
+            $candidate = $defaultLocation;
         }
 
         if ($this->containsForbiddenConcept($candidate, $pack)) {
@@ -1843,27 +1868,65 @@ final class PlayerCharacterService
         if (\Illuminate\Support\Facades\Schema::hasTable('locations')) {
             $locations = \App\Modules\World\Models\Location::query()
                 ->where('world_id', $worldId)
-                ->get(['id', 'name', 'canonical_name', 'aliases']);
+                ->get();
 
             $lower = mb_strtolower($candidate);
             foreach ($locations as $loc) {
-                if (
-                    mb_strtolower((string) $loc->id) === $lower
+                $matched = mb_strtolower((string) $loc->id) === $lower
                     || mb_strtolower((string) $loc->name) === $lower
-                    || mb_strtolower((string) $loc->canonical_name) === $lower
-                ) {
-                    return (string) $loc->name;
-                }
-                $aliases = is_array($loc->aliases) ? $loc->aliases : [];
-                foreach ($aliases as $alias) {
-                    if (is_string($alias) && mb_strtolower(trim($alias)) === $lower) {
-                        return (string) $loc->name;
+                    || mb_strtolower((string) $loc->canonical_name) === $lower;
+                if (! $matched) {
+                    $aliases = is_array($loc->aliases) ? $loc->aliases : [];
+                    foreach ($aliases as $alias) {
+                        if (is_string($alias) && mb_strtolower(trim($alias)) === $lower) {
+                            $matched = true;
+                            break;
+                        }
                     }
                 }
+                if (! $matched) {
+                    continue;
+                }
+
+                $posX = (int) ($loc->center_x ?? 0);
+                $posY = (int) ($loc->center_y ?? 0);
+                $posZ = (int) ($loc->center_z ?? 0);
+                $conStart = (int) ($loc->construction_start_star_timestamp ?? 0);
+                $builtAt = (int) ($loc->built_at_star_timestamp ?? 0);
+
+                if ($builtAt > 0 && $startTs < $builtAt) {
+                    if ($startTs < $conStart) {
+                        $clearingName = $loc->id === 'loc-harbor-tavern'
+                            ? '港邊空地'
+                            : trim((string) preg_replace('/(酒館|鐵匠鋪|魔法塔|農場)$/u', '', (string) $loc->name)).'空地';
+                        if ($clearingName === '空地' || $clearingName === '') {
+                            $clearingName = '港邊空地';
+                        }
+
+                        return [
+                            'location' => $clearingName,
+                            'pos_x' => $posX,
+                            'pos_y' => $posY,
+                            'pos_z' => $posZ,
+                        ];
+                    }
+                }
+
+                return [
+                    'location' => (string) $loc->name,
+                    'pos_x' => $posX,
+                    'pos_y' => $posY,
+                    'pos_z' => $posZ,
+                ];
             }
         }
 
-        return mb_substr($candidate, 0, 120);
+        return [
+            'location' => mb_substr($candidate, 0, 120),
+            'pos_x' => 0,
+            'pos_y' => 0,
+            'pos_z' => 0,
+        ];
     }
 
     private function previewCacheKey(string $userSub, string $token): string

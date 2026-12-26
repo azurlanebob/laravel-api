@@ -26,6 +26,11 @@ final class PlayerCharacter extends Model
         'user_sub',
         'world_id',
         'starting_location',
+        'pos_x',
+        'pos_y',
+        'pos_z',
+        'last_heading',
+        'travel_mode',
         'name',
         'is_active',
         'appearance_template',
@@ -48,6 +53,9 @@ final class PlayerCharacter extends Model
     {
         return [
             'is_active' => 'boolean',
+            'pos_x' => 'integer',
+            'pos_y' => 'integer',
+            'pos_z' => 'integer',
             'visual_seed' => 'integer',
             'visibility_profile' => 'array',
             'identity_card' => 'array',
@@ -146,6 +154,15 @@ final class PlayerCharacter extends Model
             'starting_location' => is_string($this->starting_location) && trim($this->starting_location) !== ''
                 ? trim($this->starting_location)
                 : null,
+            'pos_x' => (int) ($this->pos_x ?? 0),
+            'pos_y' => (int) ($this->pos_y ?? 0),
+            'pos_z' => (int) ($this->pos_z ?? 0),
+            'last_heading' => is_string($this->last_heading) && trim($this->last_heading) !== ''
+                ? trim($this->last_heading)
+                : 'north',
+            'travel_mode' => is_string($this->travel_mode) && trim($this->travel_mode) !== ''
+                ? trim($this->travel_mode)
+                : 'walk',
             'name' => (string) $this->name,
             'is_active' => (bool) $this->is_active,
             'appearance_template' => $template,
