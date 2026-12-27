@@ -532,4 +532,151 @@ final class StorybookTest extends TestCase
 
         $this->assertStringNotContainsString('secret prompt', json_encode($readerRes->json()));
     }
+
+    public function test_storybook_projects_npc_identity_and_appearance_timelines_preserving_historical_names(): void
+    {
+        $now = now('UTC');
+        $npcId = 'npc-dyn-anna-storybook';
+        $charId = '01JSTORYCHARANNA000000001';
+
+        DB::table('npcs')->insert([
+            'id' => $npcId,
+            'world_id' => 'world_medieval',
+            'name' => '呼救女子',
+            'canonical_name' => 'Woman Crying for Help',
+            'translations' => json_encode(['en' => 'Woman Crying for Help', 'zh-TW' => '呼救女子']),
+            'race' => '人類',
+            'rpg_class' => '旅人',
+            'persona_prompt' => '在迷霧森林呼救的女子。',
+            'appearance_summary' => '年輕女性，膚色蒼白，全身赤裸，蜷縮在樹根旁。',
+            'mobility' => 'transient',
+            'home_location' => '迷霧森林',
+            'is_dynamic' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $t1 = 57024000000 + 8 * 60;
+        $t2 = 57024000000 + 9 * 60;
+
+        DB::table('world_entity_states')->insert([
+            [
+                'id' => '01JSTATEDYNANNAID00000001',
+                'world_id' => 'world_medieval',
+                'entity_type' => 'npc_identity',
+                'entity_id' => $npcId,
+                'status' => 'named',
+                'state_payload' => json_encode([
+                    'name' => '安娜',
+                    'canonical_name' => 'Anna',
+                    'translations' => ['en' => 'Anna', 'zh-TW' => '安娜', 'ja' => 'アンナ'],
+                    'aliases' => ['呼救女子', 'Woman Crying for Help'],
+                    'witness_character_ids' => [$charId],
+                ]),
+                'summary_en' => 'Woman Crying for Help became known as Anna.',
+                'summary_original' => '呼救女子被正式稱呼為「安娜」。',
+                'source_locale' => 'zh-TW',
+                'is_major_event' => false,
+                'effective_star_timestamp' => $t2,
+                'created_at' => $now,
+            ],
+            [
+                'id' => '01JSTATEDYNANNAAPP0000001',
+                'world_id' => 'world_medieval',
+                'entity_type' => 'npc_appearance',
+                'entity_id' => $npcId,
+                'status' => 'appearance_updated',
+                'state_payload' => json_encode([
+                    'appearance_summary_en' => 'Young pale-skinned woman wearing borrowed leather armor and a wool cloak.',
+                    'appearance_summary' => '年輕女性，膚色蒼白，已穿上借來的皮甲與斗篷。',
+                    'translations' => [
+                        'en' => 'Young pale-skinned woman wearing borrowed leather armor and a wool cloak.',
+                        'zh-TW' => '年輕女性，膚色蒼白，已穿上借來的皮甲與斗篷。',
+                    ],
+                ]),
+                'summary_en' => 'Young pale-skinned woman wearing borrowed leather armor and a wool cloak.',
+                'summary_original' => '年輕女性，膚色蒼白，已穿上借來的皮甲與斗篷。',
+                'source_locale' => 'zh-TW',
+                'is_major_event' => false,
+                'effective_star_timestamp' => $t2,
+                'created_at' => $now,
+            ],
+        ]);
+
+        $msg1 = '01JSTORYANNAMSG0000000001';
+        $msg2 = '01JSTORYANNAMSG0000000002';
+        DB::table('chat_messages')->insert([
+            [
+                'id' => $msg1,
+                'world_id' => 'world_medieval',
+                'room_id' => 'tavern-1',
+                'sender_type' => 'npc',
+                'entry_type' => 'dialogue',
+                'sender_id' => $npcId,
+                'sender_name' => '呼救女子',
+                'character_id' => $charId,
+                'source_locale' => 'en',
+                'content' => 'Please help me...',
+                'star_timestamp' => $t1,
+                'created_at' => $now,
+            ],
+            [
+                'id' => $msg2,
+                'world_id' => 'world_medieval',
+                'room_id' => 'tavern-1',
+                'sender_type' => 'npc',
+                'entry_type' => 'dialogue',
+                'sender_id' => $npcId,
+                'sender_name' => '安娜',
+                'character_id' => $charId,
+                'source_locale' => 'en',
+                'content' => 'Thank you for giving me this cloak.',
+                'star_timestamp' => $t2,
+                'created_at' => $now,
+            ],
+        ]);
+        DB::table('story_participants')->insert([
+            [
+                'message_id' => $msg1,
+                'entity_type' => 'npc',
+                'entity_id' => $npcId,
+                'world_id' => 'world_medieval',
+                'participant_role' => 'speaker',
+                'star_timestamp' => $t1,
+                'created_at' => $now,
+            ],
+            [
+                'message_id' => $msg2,
+                'entity_type' => 'npc',
+                'entity_id' => $npcId,
+                'world_id' => 'world_medieval',
+                'participant_role' => 'speaker',
+                'star_timestamp' => $t2,
+                'created_at' => $now,
+            ],
+        ]);
+
+        // Directory search by old alias "呼救女子" finds renamed profile "安娜" with updated appearance
+        $dirRes = $this->getJson('/v1/storybooks?world_id=world_medieval&entity_type=npc&locale=zh-TW&search=' . urlencode('呼救女子'))
+            ->assertOk();
+        $this->assertCount(1, $dirRes->json('data'));
+        $this->assertSame('安娜', $dirRes->json('data.0.name'));
+        $this->assertSame('年輕女性，膚色蒼白，已穿上借來的皮甲與斗篷。', $dirRes->json('data.0.appearance_summary'));
+
+        // Reader preserves pre-rename historical sender_name on T1 and shows new name on T2
+        $readerZh = $this->getJson("/v1/storybooks/npc/{$npcId}?world_id=world_medieval&locale=zh-TW")
+            ->assertOk()
+            ->assertJsonPath('data.profile.name', '安娜')
+            ->assertJsonPath('data.profile.appearance_summary', '年輕女性，膚色蒼白，已穿上借來的皮甲與斗篷。')
+            ->assertJsonPath('data.entries.0.sender_name', '呼救女子')
+            ->assertJsonPath('data.entries.1.sender_name', '安娜');
+        $this->assertSame('Anna', $readerZh->json('data.profile.canonical_name'));
+
+        $this->getJson("/v1/storybooks/npc/{$npcId}?world_id=world_medieval&locale=en")
+            ->assertOk()
+            ->assertJsonPath('data.profile.name', 'Anna')
+            ->assertJsonPath('data.profile.appearance_summary', 'Young pale-skinned woman wearing borrowed leather armor and a wool cloak.')
+            ->assertJsonPath('data.entries.0.sender_name', 'Woman Crying for Help')
+            ->assertJsonPath('data.entries.1.sender_name', 'Anna');
+    }
 }

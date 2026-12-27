@@ -120,13 +120,21 @@ final class StorybookService
 
             $npcIds = $npcs->pluck('id')->all();
             $avatarsByNpc = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_NPC, $npcIds);
-        $npcLocalizedNames = $this->loadLocalizedNpcNames($npcIds, $viewerLocale);
+            $identityByNpc = $this->loadNpcTimelineStates($cleanWorldId, WorldEntityState::ENTITY_NPC_IDENTITY, $npcIds);
+            $appearanceByNpc = $this->loadNpcTimelineStates($cleanWorldId, WorldEntityState::ENTITY_NPC_APPEARANCE, $npcIds);
             $npcChapterCounts = $this->loadNpcChapterCounts($cleanWorldId);
 
             foreach ($npcs as $npc) {
                 $stat = $stats['npc'][$npc->id] ?? ['entry_count' => 0, 'latest_star_timestamp' => 0];
                 $latestTs = (int) $stat['latest_star_timestamp'];
-                $profile = $this->sanitizeNpcProfile($npc, $avatarsByNpc[(string) $npc->id] ?? [], $latestTs, $viewerLocale);
+                $profile = $this->sanitizeNpcProfile(
+                    $npc,
+                    $avatarsByNpc[(string) $npc->id] ?? [],
+                    $latestTs > 0 ? $latestTs : null,
+                    $viewerLocale,
+                    $identityByNpc[(string) $npc->id] ?? [],
+                    $appearanceByNpc[(string) $npc->id] ?? [],
+                );
                 if ($needle !== '' && ! $this->matchesNpcSearchNeedle($profile, $needle)) {
                     continue;
                 }
@@ -186,7 +194,9 @@ final class StorybookService
                 return null;
             }
             $avatars = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_NPC, [$entityId])[$entityId] ?? [];
-            $profile = $this->sanitizeNpcProfile($npc, $avatars, null, $viewerLocale);
+            $identityStates = $this->loadNpcTimelineStates($cleanWorldId, WorldEntityState::ENTITY_NPC_IDENTITY, [$entityId])[$entityId] ?? [];
+            $appearanceStates = $this->loadNpcTimelineStates($cleanWorldId, WorldEntityState::ENTITY_NPC_APPEARANCE, [$entityId])[$entityId] ?? [];
+            $profile = $this->sanitizeNpcProfile($npc, $avatars, null, $viewerLocale, $identityStates, $appearanceStates);
             $milestones = $this->loadNpcMilestones($cleanWorldId, $entityId);
         } else {
             return null;
@@ -331,20 +341,109 @@ final class StorybookService
      * appearance_seed_prompt, age_at_spawn, birth_star_timestamp, natural_lifespan_years, expected_death_star_timestamp).
      *
      * @param  list<ActorAvatar>  $avatars
+     * @param  list<WorldEntityState>  $identityStates
+     * @param  list<WorldEntityState>  $appearanceStates
      * @return array<string, mixed>
      */
-    private function sanitizeNpcProfile(object $npc, array $avatars, ?int $asOfStarTs, string $viewerLocale = 'en'): array
-    {
+    private function sanitizeNpcProfile(
+        object $npc,
+        array $avatars,
+        ?int $asOfStarTs,
+        string $viewerLocale = 'en',
+        array $identityStates = [],
+        array $appearanceStates = [],
+    ): array {
         $timeline = $this->sanitizeAvatarTimeline($avatars, $asOfStarTs, $npc->avatar_url ?? null);
+        $cap = ($asOfStarTs !== null && $asOfStarTs > 0) ? $asOfStarTs : PHP_INT_MAX;
 
+        $baseName = (string) $npc->name;
         $translations = $this->decodeTranslationsMap($npc->translations ?? null);
         $canonicalName = trim((string) ($npc->canonical_name ?? ''));
+        $rawName = $baseName;
+        $aliases = [];
+        $addAlias = static function (string $val) use (&$aliases): void {
+            $clean = trim($val);
+            if ($clean !== '' && ! in_array($clean, $aliases, true)) {
+                $aliases[] = $clean;
+            }
+        };
+        $addAlias($baseName);
+        $addAlias($canonicalName);
+        foreach ($translations as $trVal) {
+            $addAlias($trVal);
+        }
+
+        foreach ($identityStates as $st) {
+            if ((int) ($st->effective_star_timestamp ?? 0) > $cap) {
+                continue;
+            }
+            $payload = is_array($st->state_payload) ? $st->state_payload : [];
+            $nextName = trim((string) ($payload['name'] ?? ''));
+            $nextCanon = trim((string) ($payload['canonical_name'] ?? ''));
+            $nextTrans = $this->decodeTranslationsMap($payload['translations'] ?? null);
+            if ($nextName === '' && $nextCanon === '') {
+                continue;
+            }
+            if ($nextName !== '') {
+                $rawName = $nextName;
+                $addAlias($nextName);
+            }
+            if ($nextCanon !== '') {
+                $canonicalName = $nextCanon;
+                $addAlias($nextCanon);
+                if (! isset($nextTrans['en'])) {
+                    $nextTrans['en'] = $nextCanon;
+                }
+            }
+            if ($nextTrans !== []) {
+                $translations = $nextTrans;
+                foreach ($nextTrans as $trVal) {
+                    $addAlias($trVal);
+                }
+            }
+            if (is_array($payload['aliases'] ?? null)) {
+                foreach ($payload['aliases'] as $al) {
+                    if (is_string($al)) {
+                        $addAlias($al);
+                    }
+                }
+            }
+        }
+
         $resolvedName = $this->resolveLocalizedNpcName(
-            (string) $npc->name,
+            $rawName,
             $canonicalName,
             $translations,
             $viewerLocale,
         );
+
+        $appearanceSummary = (string) ($npc->appearance_summary ?? '');
+        $appearanceTranslations = [];
+        $latestAppearance = null;
+        foreach ($appearanceStates as $st) {
+            if ((int) ($st->effective_star_timestamp ?? 0) <= $cap) {
+                $latestAppearance = $st;
+            }
+        }
+        if ($latestAppearance instanceof WorldEntityState) {
+            $payload = is_array($latestAppearance->state_payload) ? $latestAppearance->state_payload : [];
+            $appearanceTranslations = $this->decodeTranslationsMap($payload['translations'] ?? $latestAppearance->summary_translations ?? null);
+            if (isset($payload['appearance_summary_en']) && is_string($payload['appearance_summary_en']) && trim($payload['appearance_summary_en']) !== '') {
+                $appearanceTranslations['en'] = $appearanceTranslations['en'] ?? trim($payload['appearance_summary_en']);
+            }
+            if (isset($payload['appearance_summary']) && is_string($payload['appearance_summary']) && trim($payload['appearance_summary']) !== '') {
+                $appearanceTranslations['zh-TW'] = $appearanceTranslations['zh-TW'] ?? trim($payload['appearance_summary']);
+            }
+            $normLocale = SupportedLocales::normalize($viewerLocale);
+            if (isset($appearanceTranslations[$normLocale]) && trim($appearanceTranslations[$normLocale]) !== '') {
+                $appearanceSummary = trim($appearanceTranslations[$normLocale]);
+            } else {
+                $resolvedApp = trim($latestAppearance->resolveSummaryForLocale($normLocale));
+                if ($resolvedApp !== '') {
+                    $appearanceSummary = $resolvedApp;
+                }
+            }
+        }
 
         return [
             'entity_type' => 'npc',
@@ -353,8 +452,10 @@ final class StorybookService
             'name' => $resolvedName,
             'canonical_name' => $canonicalName !== '' ? $canonicalName : null,
             'translations' => $translations !== [] ? $translations : null,
+            'aliases' => count($aliases) > 1 ? $aliases : null,
             'race' => (string) ($npc->race ?? '人類'),
-            'appearance_summary' => (string) ($npc->appearance_summary ?? ''),
+            'appearance_summary' => $appearanceSummary,
+            'appearance_translations' => $appearanceTranslations !== [] ? $appearanceTranslations : null,
             'mobility' => (string) ($npc->mobility ?? 'anchored'),
             'home_location' => (string) ($npc->home_location ?? ''),
             'avatar_url' => $timeline['avatar_url'],
@@ -461,15 +562,47 @@ final class StorybookService
                 return true;
             }
         }
+        $aliases = is_array($profile['aliases'] ?? null) ? $profile['aliases'] : [];
+        foreach ($aliases as $alias) {
+            if (is_string($alias) && str_contains(mb_strtolower($alias), $needle)) {
+                return true;
+            }
+        }
 
         return false;
     }
 
     /**
      * @param  list<string>  $npcIds
-     * @return array<string, string>
+     * @return array<string, list<WorldEntityState>>
      */
-    private function loadLocalizedNpcNames(array $npcIds, string $viewerLocale): array
+    private function loadNpcTimelineStates(string $worldId, string $entityType, array $npcIds): array
+    {
+        if ($npcIds === [] || ! Schema::hasTable('world_entity_states')) {
+            return [];
+        }
+
+        $rows = WorldEntityState::query()
+            ->where('world_id', $worldId)
+            ->where('entity_type', $entityType)
+            ->whereIn('entity_id', $npcIds)
+            ->orderBy('effective_star_timestamp')
+            ->orderBy('id')
+            ->get();
+
+        $grouped = [];
+        foreach ($rows as $row) {
+            $grouped[(string) $row->entity_id][] = $row;
+        }
+
+        return $grouped;
+    }
+
+    /**
+     * @param  list<string>  $npcIds
+     * @return array<string, array{name: string, canonical_name: string, translations: array<string, string>}>
+     */
+    private function loadNpcBaseIdentityRecords(array $npcIds): array
     {
         if ($npcIds === [] || ! Schema::hasTable('npcs')) {
             return [];
@@ -483,12 +616,73 @@ final class StorybookService
         }
         $out = [];
         foreach (DB::table('npcs')->whereIn('id', $npcIds)->get($cols) as $row) {
-            $translations = $this->decodeTranslationsMap($row->translations ?? null);
-            $canonical = trim((string) ($row->canonical_name ?? ''));
-            $out[(string) $row->id] = $this->resolveLocalizedNpcName((string) $row->name, $canonical, $translations, $viewerLocale);
+            $out[(string) $row->id] = [
+                'name' => (string) $row->name,
+                'canonical_name' => trim((string) ($row->canonical_name ?? '')),
+                'translations' => $this->decodeTranslationsMap($row->translations ?? null),
+            ];
         }
 
         return $out;
+    }
+
+    /**
+     * @param  array<string, array{name: string, canonical_name: string, translations: array<string, string>}>  $baseRecords
+     * @param  array<string, list<WorldEntityState>>  $identityTimelines
+     */
+    private function resolveNpcSenderNameAt(
+        string $npcId,
+        string $rawSenderName,
+        int $starTs,
+        string $messageId,
+        array $baseRecords,
+        array $identityTimelines,
+        string $viewerLocale,
+    ): string {
+        $base = $baseRecords[$npcId] ?? null;
+        $timeline = $identityTimelines[$npcId] ?? [];
+        $cleanSender = trim($rawSenderName);
+
+        if ($timeline !== [] && $starTs > 0) {
+            $matchedState = null;
+            foreach ($timeline as $st) {
+                $effTs = (int) ($st->effective_star_timestamp ?? 0);
+                if ($effTs > $starTs) {
+                    break;
+                }
+                if ($effTs === $starTs) {
+                    $payload = is_array($st->state_payload) ? $st->state_payload : [];
+                    $newName = trim((string) ($payload['name'] ?? ''));
+                    $newCanon = trim((string) ($payload['canonical_name'] ?? ''));
+                    $newTrans = $this->decodeTranslationsMap($payload['translations'] ?? null);
+                    $matchesNew = $cleanSender !== '' && (
+                        strcasecmp($cleanSender, $newName) === 0
+                        || ($newCanon !== '' && strcasecmp($cleanSender, $newCanon) === 0)
+                        || in_array($cleanSender, array_values($newTrans), true)
+                    );
+                    $srcMsgId = trim((string) ($st->source_message_id ?? ''));
+                    if (! $matchesNew && ($srcMsgId === '' || strcmp($messageId, $srcMsgId) <= 0)) {
+                        continue;
+                    }
+                }
+                $matchedState = $st;
+            }
+
+            if ($matchedState instanceof WorldEntityState) {
+                $payload = is_array($matchedState->state_payload) ? $matchedState->state_payload : [];
+                $stName = trim((string) ($payload['name'] ?? ''));
+                $stCanon = trim((string) ($payload['canonical_name'] ?? ''));
+                $stTrans = $this->decodeTranslationsMap($payload['translations'] ?? null);
+
+                return $this->resolveLocalizedNpcName($stName !== '' ? $stName : $cleanSender, $stCanon, $stTrans, $viewerLocale);
+            }
+        }
+
+        if ($base !== null) {
+            return $this->resolveLocalizedNpcName($base['name'], $base['canonical_name'], $base['translations'], $viewerLocale);
+        }
+
+        return $cleanSender;
     }
 
     /**
@@ -798,7 +992,8 @@ final class StorybookService
             ->all();
         $avatarsByNpc = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_NPC, $npcIds);
         $avatarsByChar = $this->loadAvatarsGrouped(ActorAvatar::ACTOR_TYPE_CHARACTER, $charIds);
-        $npcLocalizedNames = $this->loadLocalizedNpcNames($npcIds, $viewerLocale);
+        $npcBaseRecords = $this->loadNpcBaseIdentityRecords($npcIds);
+        $npcIdentityTimelines = $this->loadNpcTimelineStates($worldId, WorldEntityState::ENTITY_NPC_IDENTITY, $npcIds);
 
         $entries = [];
         foreach ($sliced as $row) {
@@ -854,8 +1049,19 @@ final class StorybookService
                         $senderName = $realName;
                     }
                 }
-            } elseif ($row->sender_type === 'npc' && isset($npcLocalizedNames[(string) $row->sender_id])) {
-                $senderName = $npcLocalizedNames[(string) $row->sender_id];
+            } elseif ($row->sender_type === 'npc') {
+                $resolvedNpcSender = $this->resolveNpcSenderNameAt(
+                    (string) $row->sender_id,
+                    (string) ($row->sender_name ?? ''),
+                    $starTs,
+                    (string) $row->id,
+                    $npcBaseRecords,
+                    $npcIdentityTimelines,
+                    $viewerLocale,
+                );
+                if ($resolvedNpcSender !== '') {
+                    $senderName = $resolvedNpcSender;
+                }
             }
 
             $beatType = is_array($snapshot) && isset($snapshot['beat_type']) ? (string) $snapshot['beat_type'] : null;
