@@ -458,4 +458,60 @@ final class ChatHotPathTest extends TestCase
             ->assertOk()
             ->assertJsonCount(0, 'data');
     }
+
+    public function test_bob50_native_non_english_messages_resolve_immediately_and_backfill_english(): void
+    {
+        $baseTime = Carbon::parse('2026-12-27T02:00:00Z');
+        ChatMessage::query()->create([
+            'id' => '01JFBOB50NATIVE0000000001',
+            'room_id' => 'tavern-bob50',
+            'sender_type' => 'npc',
+            'sender_id' => 'npc-innkeeper',
+            'sender_name' => '老闆娘・艾琳',
+            'source_locale' => 'zh-TW',
+            'content' => '',
+            'original_content' => '夜晚的海風涼了些，先喝碗熱湯吧。',
+            'created_at' => $baseTime,
+        ]);
+
+        // Same-locale viewer (zh-TW) gets native original immediately with zero translation delay
+        $this->getJson('/v1/rooms/tavern-bob50/messages?locale=zh-TW')
+            ->assertOk()
+            ->assertJsonPath('data.0.content', '夜晚的海風涼了些，先喝碗熱湯吧。')
+            ->assertJsonPath('data.0.original_content', '夜晚的海風涼了些，先喝碗熱湯吧。')
+            ->assertJsonPath('data.0.source_locale', 'zh-TW')
+            ->assertJsonPath('data.0.is_translated', false)
+            ->assertJsonPath('data.0.translation_pending', false);
+
+        // English viewer before async English backfill gets translation_pending=true and skips hot cache
+        $this->getJson('/v1/rooms/tavern-bob50/messages?locale=en')
+            ->assertOk()
+            ->assertJsonPath('meta.cache_hit', false)
+            ->assertJsonPath('data.0.content', '夜晚的海風涼了些，先喝碗熱湯吧。')
+            ->assertJsonPath('data.0.is_translated', false)
+            ->assertJsonPath('data.0.translation_pending', true);
+
+        // Japanese viewer before backfill also sees translation_pending=true
+        $this->getJson('/v1/rooms/tavern-bob50/messages?locale=ja')
+            ->assertOk()
+            ->assertJsonPath('meta.cache_hit', false)
+            ->assertJsonPath('data.0.translation_pending', true);
+
+        // Once async English baseline translation lands in chat_message_translations, en viewer resolves it
+        ChatMessageTranslation::query()->create([
+            'message_id' => '01JFBOB50NATIVE0000000001',
+            'locale' => 'en',
+            'translated_content' => 'The night sea breeze has grown chilly—have a bowl of hot soup first.',
+            'created_at' => $baseTime->copy()->addSeconds(2),
+        ]);
+
+        $this->getJson('/v1/rooms/tavern-bob50/messages?locale=en')
+            ->assertOk()
+            ->assertJsonPath('meta.cache_hit', false)
+            ->assertJsonPath('data.0.content', 'The night sea breeze has grown chilly—have a bowl of hot soup first.')
+            ->assertJsonPath('data.0.canonical_content', 'The night sea breeze has grown chilly—have a bowl of hot soup first.')
+            ->assertJsonPath('data.0.original_content', '夜晚的海風涼了些，先喝碗熱湯吧。')
+            ->assertJsonPath('data.0.is_translated', true)
+            ->assertJsonPath('data.0.translation_pending', false);
+    }
 }

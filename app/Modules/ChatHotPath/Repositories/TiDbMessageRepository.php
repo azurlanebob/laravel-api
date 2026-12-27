@@ -42,9 +42,16 @@ final class TiDbMessageRepository implements MessageRepositoryInterface
         $needTranslations = $viewerLocale !== SupportedLocales::DEFAULT_LOCALE;
         if (! $needTranslations && $messages->isNotEmpty()) {
             $needTranslations = $messages->contains(
-                static fn (ChatMessage $m): bool => ($m->source_locale === null || $m->source_locale === '' || $m->source_locale === SupportedLocales::DEFAULT_LOCALE)
+                static fn (ChatMessage $m): bool => (
+                    ($m->source_locale === null || $m->source_locale === '' || $m->source_locale === SupportedLocales::DEFAULT_LOCALE)
                     && ($m->original_content === null || $m->original_content === '')
                     && ChatMessage::containsNonEnglishScript((string) $m->content)
+                ) || (
+                    $m->source_locale !== null
+                    && $m->source_locale !== ''
+                    && $m->source_locale !== SupportedLocales::DEFAULT_LOCALE
+                    && trim((string) $m->content) === ''
+                )
             );
         }
 
