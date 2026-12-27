@@ -106,6 +106,17 @@ final class ChatMessage extends Model
                     $resolvedLocale = SupportedLocales::DEFAULT_LOCALE;
                     $translationPending = true;
                 }
+            } elseif ($canonicalContent === '' && $rawOriginal !== null && $sourceLocale !== SupportedLocales::DEFAULT_LOCALE) {
+                if ($translatedContent !== null && $translatedContent !== '') {
+                    $displayContent = $translatedContent;
+                    $canonicalContent = $translatedContent;
+                    $resolvedLocale = SupportedLocales::DEFAULT_LOCALE;
+                    $isTranslated = true;
+                } else {
+                    $displayContent = $rawOriginal;
+                    $resolvedLocale = $sourceLocale;
+                    $translationPending = true;
+                }
             } else {
                 $displayContent = $canonicalContent;
                 $resolvedLocale = SupportedLocales::DEFAULT_LOCALE;
@@ -119,8 +130,13 @@ final class ChatMessage extends Model
             $displayContent = $canonicalContent;
             $resolvedLocale = $viewer;
         } else {
-            $displayContent = $canonicalContent;
-            $resolvedLocale = SupportedLocales::DEFAULT_LOCALE;
+            if ($canonicalContent !== '') {
+                $displayContent = $canonicalContent;
+                $resolvedLocale = SupportedLocales::DEFAULT_LOCALE;
+            } else {
+                $displayContent = (string) ($rawOriginal ?? '');
+                $resolvedLocale = $sourceLocale;
+            }
             $translationPending = true;
         }
 
