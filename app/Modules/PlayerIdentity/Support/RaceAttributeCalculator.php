@@ -174,7 +174,7 @@ final class RaceAttributeCalculator
                 'agility' => [35, 65],
                 'magic' => [25, 65],
             ],
-            'mandatory_visual_traits_en' => 'human proportions, rounded human ears',
+            'mandatory_visual_traits_en' => 'human proportions',
             'skin_tone_range' => ['tone_01', 'tone_02', 'tone_03', 'tone_04', 'tone_05', 'tone_06', 'tone_07', 'tone_08', 'tone_09', 'tone_10'],
             'allowed_eye_colors' => ['dark_brown', 'amber', 'hazel', 'emerald_green', 'ice_blue', 'sapphire_blue', 'steel_grey'],
             'allowed_hair_colors' => ['jet_black', 'dark_brown', 'chestnut', 'auburn', 'golden_blonde', 'ash_blonde', 'silver_white'],

@@ -189,4 +189,55 @@ final class RaceAttributesAndAppearanceTest extends TestCase
         $this->assertStringContainsString('attribute_tiers', $listJson);
         $this->assertDoesNotMatchRegularExpression('/\b(cm|kg)\b/i', $listJson);
     }
+
+    public function test_cleanup_migration_removes_rounded_human_ears_from_world_npcs_and_characters(): void
+    {
+        $this->seed(WorldPackSeeder::class);
+
+        $world = World::query()->findOrFail(World::DEFAULT_WORLD_ID);
+        $races = $world->races;
+        foreach ($races as $idx => $race) {
+            if (($race['key'] ?? '') === 'human') {
+                $races[$idx]['mandatory_visual_traits_en'] = 'human proportions, rounded human ears';
+            }
+        }
+        $races[] = ['key' => 'custom_test_kin', 'label' => '測試異族', 'mandatory_visual_traits_en' => 'glowing sigils'];
+        $world->races = $races;
+        $world->save();
+
+        DB::table('npcs')->where('id', 'npc-innkeeper')->update([
+            'appearance_seed_prompt' => 'realistic medieval photograph portrait of a warm-hearted human female tavern innkeeper, human proportions, rounded human ears, warm amber eyes',
+        ]);
+
+        $charId = 'char-ear-cleanup-1';
+        DB::table('player_characters')->insert([
+            'id' => $charId,
+            'user_sub' => 'bob39-cleanup-user',
+            'world_id' => World::DEFAULT_WORLD_ID,
+            'name' => '梅格',
+            'age' => 20,
+            'appearance_seed_prompt' => 'raw photo, realistic human woman, human proportions, rounded human ears, sapphire blue eyes',
+            'identity_card' => json_encode([]),
+            'visibility_profile' => json_encode(['race' => '人類']),
+            'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
+        ]);
+
+        $migration = require database_path('migrations/2026_12_29_000029_cleanup_rounded_human_ears_prompts.php');
+        $migration->up();
+
+        $world->refresh();
+        $human = collect($world->races)->firstWhere('key', 'human');
+        $custom = collect($world->races)->firstWhere('key', 'custom_test_kin');
+        $this->assertSame('human proportions', $human['mandatory_visual_traits_en'] ?? null);
+        $this->assertNotNull($custom);
+
+        $innkeeperSeed = (string) DB::table('npcs')->where('id', 'npc-innkeeper')->value('appearance_seed_prompt');
+        $this->assertStringNotContainsString('rounded human ears', strtolower($innkeeperSeed));
+        $this->assertStringContainsString('human proportions', strtolower($innkeeperSeed));
+
+        $charSeed = (string) DB::table('player_characters')->where('id', $charId)->value('appearance_seed_prompt');
+        $this->assertStringNotContainsString('rounded human ears', strtolower($charSeed));
+        $this->assertStringContainsString('sapphire blue eyes', strtolower($charSeed));
+    }
 }
