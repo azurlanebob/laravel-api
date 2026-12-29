@@ -36,7 +36,10 @@ final class WorldPackTest extends TestCase
 
         $world = DB::table('worlds')->where('id', 'world_medieval')->first();
         $this->assertNotNull($world);
-        $this->assertSame('Storing（中世紀劍與魔法）', $world->name);
+        $this->assertSame('Taleweaving（中世紀劍與魔法）', $world->name);
+        $this->assertSame('Taleweaving', $world->display_name);
+        $this->assertSame('taleweaving', $world->slug);
+        $this->assertStringContainsString('Taleweaving', (string) $world->localization_tone_prompt);
         $this->assertSame(1, (int) $world->is_active);
 
         $visual = json_decode((string) $world->visual_pipeline, true);
@@ -309,5 +312,36 @@ final class WorldPackTest extends TestCase
                 'appearance_template' => 'ordinary',
             ],
         ], $headers)->assertStatus(422);
+    }
+
+    public function test_rename_migration_updates_legacy_storing_world_medieval_fields(): void
+    {
+        $genreRules = json_decode((string) DB::table('worlds')->where('id', 'world_medieval')->value('genre_rules'), true);
+        $genreRules['world_prompt'] = '中世紀劍與魔法奇幻世界「Storing」：測試保留自訂提示。';
+
+        DB::table('worlds')->where('id', 'world_medieval')->update([
+            'name' => 'Storing（中世紀劍與魔法）',
+            'display_name' => 'Storing',
+            'slug' => 'storing',
+            'localization_tone_prompt' => 'for the medieval sword-and-magic RPG "Storing". Preserve character tone, fantasy terminology, proper nouns, and punctuation naturally.',
+            'genre_rules' => json_encode($genreRules, JSON_UNESCAPED_UNICODE),
+        ]);
+
+        Cache::put('worldpack:world_medieval', ['display_name' => 'Storing'], 60);
+
+        $migration = require database_path('migrations/2026_12_29_000030_rename_world_medieval_to_taleweaving.php');
+        $migration->up();
+
+        $updated = DB::table('worlds')->where('id', 'world_medieval')->first();
+        $this->assertNotNull($updated);
+        $this->assertSame('Taleweaving（中世紀劍與魔法）', $updated->name);
+        $this->assertSame('Taleweaving', $updated->display_name);
+        $this->assertSame('taleweaving', $updated->slug);
+        $this->assertStringContainsString('"Taleweaving"', (string) $updated->localization_tone_prompt);
+        $this->assertStringNotContainsString('Storing', (string) $updated->localization_tone_prompt);
+
+        $updatedRules = json_decode((string) $updated->genre_rules, true);
+        $this->assertSame('中世紀劍與魔法奇幻世界「Taleweaving」：測試保留自訂提示。', $updatedRules['world_prompt'] ?? null);
+        $this->assertFalse(Cache::has('worldpack:world_medieval'));
     }
 }
