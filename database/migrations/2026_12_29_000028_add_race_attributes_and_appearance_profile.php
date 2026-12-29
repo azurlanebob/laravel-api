@@ -70,7 +70,7 @@ return new class extends Migration
                     'adult_height_cm' => 165,
                     'adult_weight_kg' => 58,
                     'base_attributes' => ['strength' => 42, 'constitution' => 52, 'agility' => 48, 'magic' => 32],
-                    'appearance_seed_prompt' => 'realistic medieval photograph portrait of a warm-hearted human female tavern innkeeper, human proportions, rounded human ears, warm amber eyes, oval balanced face, light peach-beige skin',
+                    'appearance_seed_prompt' => 'realistic medieval photograph portrait of a warm-hearted human female tavern innkeeper, human proportions, warm amber eyes, oval balanced face, light peach-beige skin',
                     'appearance_profile' => [
                         'skin_tone_code' => 'tone_03',
                         'skin_tone_hex' => '#E4B292',
