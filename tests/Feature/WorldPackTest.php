@@ -55,9 +55,27 @@ final class WorldPackTest extends TestCase
         $knight = DB::table('npcs')->where('id', 'npc-knight')->first();
         $this->assertNotNull($knight);
         $profile = json_decode((string) $knight->personality_profile, true);
-        foreach (['courage', 'suspicion', 'proactivity', 'altruism', 'extroversion', 'directness'] as $dim) {
+        foreach (['courage', 'suspicion', 'proactivity', 'altruism', 'extroversion', 'directness', 'integrity'] as $dim) {
             $this->assertArrayHasKey($dim, $profile);
         }
+        $this->assertNotEmpty((string) ($knight->current_activity ?? ''));
+        $this->assertNotEmpty((string) ($knight->activity_state ?? ''));
+
+        $this->assertTrue(Schema::hasColumns('npcs', ['current_activity', 'activity_state', 'companion_tier', 'companion_purpose']));
+        $this->assertTrue(Schema::hasColumns('npc_player_relationships', [
+            'target_type',
+            'trust',
+            'evaluation_summary',
+            'short_term_agenda',
+            'pending_hook',
+            'pending_debt',
+            'pending_debt_currency_id',
+        ]));
+
+        // Verify world_medieval occupation_baselines include 7th dimension integrity
+        $baselines = json_decode((string) $world->occupation_baselines, true);
+        $this->assertArrayHasKey('integrity', $baselines['innkeeper']['dimensions']);
+        $this->assertArrayHasKey('integrity', $baselines['thief']['dimensions']);
     }
 
     public function test_public_world_endpoints_omit_internal_prompts_and_guardrails(): void
