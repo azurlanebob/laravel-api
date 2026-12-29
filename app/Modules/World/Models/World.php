@@ -66,11 +66,15 @@ final class World extends Model
             if (! is_array($race)) {
                 continue;
             }
+            $lifespan = max(1, (int) ($race['natural_lifespan_years'] ?? 100));
             $races[] = [
                 'key' => (string) ($race['key'] ?? ''),
                 'label' => (string) ($race['label'] ?? ''),
                 'playable' => array_key_exists('playable', $race) ? (bool) $race['playable'] : true,
                 'entity_kind' => (string) ($race['entity_kind'] ?? 'sentient'),
+                'size_tier' => (string) ($race['size_tier'] ?? 'medium'),
+                'natural_lifespan_years' => $lifespan,
+                'adult_age' => \App\Modules\PlayerIdentity\Support\RaceAttributeCalculator::adultAge($lifespan),
                 'translations' => is_array($race['translations'] ?? null) ? $race['translations'] : [],
                 'public_description' => (string) ($race['public_description'] ?? ''),
             ];

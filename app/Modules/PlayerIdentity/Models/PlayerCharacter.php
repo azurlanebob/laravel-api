@@ -45,6 +45,11 @@ final class PlayerCharacter extends Model
         'birth_star_year',
         'birth_star_timestamp',
         'age',
+        'adult_height_cm',
+        'adult_weight_kg',
+        'natural_lifespan_years',
+        'base_attributes',
+        'appearance_profile',
         'suspected_fields',
         'card_history',
     ];
@@ -65,6 +70,11 @@ final class PlayerCharacter extends Model
             'birth_star_year' => 'integer',
             'birth_star_timestamp' => 'integer',
             'age' => 'integer',
+            'adult_height_cm' => 'integer',
+            'adult_weight_kg' => 'integer',
+            'natural_lifespan_years' => 'integer',
+            'base_attributes' => 'array',
+            'appearance_profile' => 'array',
             'suspected_fields' => 'array',
             'card_history' => 'array',
         ];
