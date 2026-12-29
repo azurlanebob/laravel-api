@@ -13,14 +13,17 @@ use App\Modules\PlayerIdentity\Models\Calendar;
 use App\Modules\PlayerIdentity\Models\NpcCharacterKnowledge;
 use App\Modules\PlayerIdentity\Models\PlayerCharacter;
 use App\Modules\PlayerIdentity\Models\Region;
+use App\Modules\PlayerIdentity\Support\RaceAttributeCalculator;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
 use App\Modules\World\Models\World;
+use App\Modules\World\Models\WorldEntityState;
 use App\Modules\World\Services\WorldPackService;
 use App\Support\Tracing\OtlpTracer;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -378,14 +381,20 @@ final class PlayerCharacterService
         } elseif (! in_array($resolvedRace, $policy['races'], true)) {
             $candidateCustom = is_array($parsed['custom_race'] ?? null) ? $parsed['custom_race'] : null;
             if ($candidateCustom !== null && $this->isValidCustomRace($candidateCustom, $pack)) {
-                $customRace = [
+                $customRace = RaceAttributeCalculator::enforceCustomRaceBalance([
                     'key' => (string) $candidateCustom['key'],
                     'label' => trim((string) $candidateCustom['label']),
                     'translations' => is_array($candidateCustom['translations'] ?? null) ? $candidateCustom['translations'] : [],
                     'public_description' => trim((string) ($candidateCustom['public_description'] ?? $candidateCustom['label'])),
                     'visual_traits' => trim((string) ($candidateCustom['visual_traits'] ?? $candidateCustom['public_description'] ?? '')),
                     'visual_prompt_en' => trim((string) ($candidateCustom['visual_prompt_en'] ?? 'fantasy humanoid traveler')),
-                ];
+                    'mandatory_visual_traits_en' => trim((string) ($candidateCustom['mandatory_visual_traits_en'] ?? $candidateCustom['visual_prompt_en'] ?? '')),
+                    'height_range_cm' => is_array($candidateCustom['height_range_cm'] ?? null) ? $candidateCustom['height_range_cm'] : null,
+                    'weight_range_kg' => is_array($candidateCustom['weight_range_kg'] ?? null) ? $candidateCustom['weight_range_kg'] : null,
+                    'attribute_ranges' => is_array($candidateCustom['attribute_ranges'] ?? null) ? $candidateCustom['attribute_ranges'] : null,
+                    'skin_tone_range' => is_array($candidateCustom['skin_tone_range'] ?? null) ? $candidateCustom['skin_tone_range'] : null,
+                    'natural_lifespan_years' => $candidateCustom['natural_lifespan_years'] ?? null,
+                ]);
                 $resolvedRace = $customRace['label'];
             } else {
                 $resolvedRace = $policy['races'][0];
@@ -529,6 +538,33 @@ final class PlayerCharacterService
         }
 
         $previewToken = 'prev_'.strtolower((string) Str::ulid());
+        $raceData = $customRace ?? RaceAttributeCalculator::findRaceData(
+            is_array($pack['races'] ?? null) ? $pack['races'] : [],
+            $resolvedRace,
+        );
+        $attrHints = is_array($parsed['attribute_hints'] ?? null) ? $parsed['attribute_hints'] : null;
+        $rawAppProfile = is_array($parsed['appearance_profile'] ?? null) ? $parsed['appearance_profile'] : null;
+        $rawMutableApp = is_array($parsed['mutable_appearance'] ?? null) ? $parsed['mutable_appearance'] : null;
+        $generatedPhys = RaceAttributeCalculator::generateForCharacter(
+            $raceData,
+            $gender,
+            $bodyType,
+            $previewToken,
+            $attrHints,
+            $rawAppProfile,
+            $rawMutableApp,
+        );
+        $previewNarrativeAttrs = RaceAttributeCalculator::buildNarrativeAttributes(
+            $generatedPhys['base_attributes'],
+            $generatedPhys['adult_height_cm'],
+            $generatedPhys['adult_weight_kg'],
+            $raceData,
+            (float) ($policy['default_age'] ?? 20),
+            RaceAttributeCalculator::adultAge($generatedPhys['natural_lifespan_years']),
+            $bodyType,
+            $generatedPhys['mutable_appearance'],
+        );
+
         $previewRecord = [
             'user_sub' => $userSub,
             'world_id' => $cleanWorldId,
@@ -550,6 +586,12 @@ final class PlayerCharacterService
             'gold_bars' => $goldBars,
             'wealth_notes' => $wealthNotes,
             'traits' => $traits,
+            'adult_height_cm' => $generatedPhys['adult_height_cm'],
+            'adult_weight_kg' => $generatedPhys['adult_weight_kg'],
+            'natural_lifespan_years' => $generatedPhys['natural_lifespan_years'],
+            'base_attributes' => $generatedPhys['base_attributes'],
+            'appearance_profile' => $generatedPhys['appearance_profile'],
+            'mutable_appearance' => $generatedPhys['mutable_appearance'],
         ];
 
         Cache::put($this->previewCacheKey($userSub, $previewToken), $previewRecord, 900);
@@ -572,6 +614,7 @@ final class PlayerCharacterService
             'body_type' => $bodyType,
             'appearance_notes' => $appearanceNotes,
             'appearance_notes_en' => $appearanceNotesEN,
+            'narrative_attributes' => $previewNarrativeAttrs,
             'origin_label' => $originLabel,
             'equipped_items' => array_map(static fn (array $i): array => [
                 'name' => $i['name'],
@@ -696,6 +739,18 @@ final class PlayerCharacterService
                     }
 
                     $charId = strtoupper((string) Str::ulid());
+                    $pack = $this->worldPacks?->getInternalWorldPack($cleanWorldId);
+                    $raceData = RaceAttributeCalculator::findRaceData(
+                        is_array($pack['races'] ?? null) ? $pack['races'] : [],
+                        (string) ($visibility['race'] ?? '人類'),
+                    );
+                    $genPhys = RaceAttributeCalculator::generateForCharacter(
+                        $raceData,
+                        (string) ($visibility['gender'] ?? '未指定'),
+                        (string) ($visibility['body_type'] ?? '一般體型'),
+                        $charId,
+                    );
+
                     $created = PlayerCharacter::query()->create([
                         'id' => $charId,
                         'user_sub' => $userSub,
@@ -718,9 +773,16 @@ final class PlayerCharacterService
                         'birth_star_year' => $birth['birth_star_year'],
                         'birth_star_timestamp' => $birth['birth_star_timestamp'],
                         'age' => $age,
+                        'adult_height_cm' => $genPhys['adult_height_cm'],
+                        'adult_weight_kg' => $genPhys['adult_weight_kg'],
+                        'natural_lifespan_years' => $genPhys['natural_lifespan_years'],
+                        'base_attributes' => $genPhys['base_attributes'],
+                        'appearance_profile' => $genPhys['appearance_profile'],
                         'suspected_fields' => [],
                         'card_history' => $history,
                     ]);
+
+                    $this->seedInitialMutableAppearanceState($cleanWorldId, $charId, $startTime, $startTs, $genPhys['mutable_appearance']);
 
                     $equipLabels = array_values(array_filter(array_map(
                         static fn (array $e): string => (string) ($e['value'] ?? ''),
@@ -1233,6 +1295,7 @@ final class PlayerCharacterService
             : $contracts;
 
         $enriched = $this->attachAvatarsToCharacters($enriched);
+        $enriched = $this->attachNarrativeAttributesToCharacters($enriched, $worldId);
 
         return $this->attachNarrativeImpressions($enriched, $worldId);
     }
@@ -1346,7 +1409,7 @@ final class PlayerCharacterService
      */
     private function attachAvatarsToCharacters(array $contracts): array
     {
-        if ($contracts === [] || ! \Illuminate\Support\Facades\Schema::hasTable('actor_avatars')) {
+        if ($contracts === [] || ! Schema::hasTable('actor_avatars')) {
             return $contracts;
         }
 
@@ -1396,6 +1459,179 @@ final class PlayerCharacterService
     }
 
     /**
+     * Seed the character's initial <= T mutable appearance traits (hair, facial hair, starting scars/tattoos)
+     * into world_entity_states (Append-Only) so immutable seed prompt remains strictly clean (§12.5).
+     *
+     * @param  array{year: int, month: int, day: int, hour: int, minute: int}  $startTime
+     * @param  array<string, mixed>  $mutable
+     */
+    private function seedInitialMutableAppearanceState(
+        string $worldId,
+        string $characterId,
+        array $startTime,
+        int $startTs,
+        array $mutable,
+    ): void {
+        if ($mutable === [] || ! Schema::hasTable('world_entity_states')) {
+            return;
+        }
+
+        WorldEntityState::query()->create([
+            'id' => strtoupper((string) Str::ulid()),
+            'world_id' => $worldId,
+            'entity_type' => 'actor_appearance_state',
+            'entity_id' => $characterId,
+            'status' => 'active',
+            'state_payload' => $mutable,
+            'summary_en' => 'Initial appearance traits',
+            'summary_original' => '初始外觀特徵',
+            'source_locale' => 'zh-TW',
+            'is_major_event' => false,
+            'effective_star_time' => $startTime,
+            'effective_star_timestamp' => $startTs,
+            'causal_character_id' => $characterId,
+        ]);
+    }
+
+    /**
+     * Compute causality-safe (<= T) qualitative body stature & attribute tiers for the player's own read-only card.
+     * Raw cm/kg/score numbers are strictly omitted per §12.4.
+     *
+     * @param  list<array<string, mixed>>  $contracts
+     * @return list<array<string, mixed>>
+     */
+    private function attachNarrativeAttributesToCharacters(array $contracts, string $worldId): array
+    {
+        if ($contracts === []) {
+            return $contracts;
+        }
+
+        $ids = array_values(array_filter(array_map(
+            static fn (array $c): string => (string) ($c['id'] ?? ''),
+            $contracts,
+        )));
+        if ($ids === []) {
+            return $contracts;
+        }
+
+        $pack = $this->worldPacks?->getInternalWorldPack($worldId);
+        $races = is_array($pack['races'] ?? null) ? $pack['races'] : [];
+
+        $models = PlayerCharacter::query()
+            ->whereIn('id', $ids)
+            ->get()
+            ->keyBy('id');
+
+        $timelineByChar = [];
+        if (Schema::hasTable('world_entity_states')) {
+            $states = WorldEntityState::query()
+                ->where('world_id', $worldId)
+                ->whereIn('entity_type', ['actor_training', 'actor_external_bonus', 'actor_appearance_state'])
+                ->whereIn('entity_id', $ids)
+                ->orderBy('effective_star_timestamp')
+                ->orderBy('id')
+                ->get();
+            foreach ($states as $st) {
+                $timelineByChar[(string) $st->entity_id][(string) $st->entity_type][] = [
+                    'effective_star_timestamp' => (int) $st->effective_star_timestamp,
+                    'state_payload' => is_array($st->state_payload) ? $st->state_payload : [],
+                    'summary_original' => (string) ($st->summary_original ?? ''),
+                ];
+            }
+        }
+
+        foreach ($contracts as &$c) {
+            $cid = (string) ($c['id'] ?? '');
+            /** @var ?PlayerCharacter $model */
+            $model = $models->get($cid);
+            $vis = is_array($c['visibility_profile'] ?? null) ? $c['visibility_profile'] : [];
+            $raceData = RaceAttributeCalculator::findRaceData($races, (string) ($vis['race'] ?? '人類'));
+            $gender = (string) ($vis['gender'] ?? '未指定');
+            $bodyType = (string) ($vis['body_type'] ?? '一般體型');
+
+            $fallbackGen = RaceAttributeCalculator::generateForCharacter($raceData, $gender, $bodyType, $cid);
+            $adultHeight = ($model?->adult_height_cm && $model->adult_height_cm > 0)
+                ? (int) $model->adult_height_cm
+                : $fallbackGen['adult_height_cm'];
+            $adultWeight = ($model?->adult_weight_kg && $model->adult_weight_kg > 0)
+                ? (int) $model->adult_weight_kg
+                : $fallbackGen['adult_weight_kg'];
+            $lifespan = ($model?->natural_lifespan_years && $model->natural_lifespan_years > 0)
+                ? (int) $model->natural_lifespan_years
+                : $fallbackGen['natural_lifespan_years'];
+            $baseAttrs = is_array($model?->base_attributes) && $model->base_attributes !== []
+                ? $model->base_attributes
+                : $fallbackGen['base_attributes'];
+
+            $asOfTs = (int) ($c['current_star_timestamp'] ?? 0);
+            $birthTs = (int) ($c['birth_star_timestamp'] ?? 0);
+            if ($asOfTs <= 0 && $model !== null) {
+                $asOfTs = (int) ($model->current_star_timestamp ?? 0);
+            }
+            if ($birthTs === 0 && $model !== null) {
+                $birthTs = (int) ($model->birth_star_timestamp ?? 0);
+            }
+
+            $charStates = $timelineByChar[$cid] ?? [];
+            $trainingEntries = $charStates['actor_training'] ?? [];
+            $externalEntries = $charStates['actor_external_bonus'] ?? [];
+            $appEntries = $charStates['actor_appearance_state'] ?? [];
+
+            $heightOverride = null;
+            foreach ($trainingEntries as $te) {
+                if ($asOfTs > 0 && (int) ($te['effective_star_timestamp'] ?? 0) > $asOfTs) {
+                    continue;
+                }
+                if (isset($te['state_payload']['height_override_cm']) && (int) $te['state_payload']['height_override_cm'] > 0) {
+                    $heightOverride = (int) $te['state_payload']['height_override_cm'];
+                }
+            }
+
+            $phys = RaceAttributeCalculator::effectivePhysicalAt(
+                $adultHeight,
+                $adultWeight,
+                $birthTs,
+                $asOfTs,
+                $lifespan,
+                $heightOverride,
+            );
+
+            $agg = RaceAttributeCalculator::aggregateEffectiveAttributes(
+                $baseAttrs,
+                $trainingEntries,
+                $externalEntries,
+                $asOfTs,
+            );
+
+            $latestMutable = $fallbackGen['mutable_appearance'];
+            foreach ($appEntries as $ae) {
+                if ($asOfTs > 0 && (int) ($ae['effective_star_timestamp'] ?? 0) > $asOfTs) {
+                    continue;
+                }
+                $payload = is_array($ae['state_payload'] ?? null) ? $ae['state_payload'] : [];
+                if ($payload !== []) {
+                    $latestMutable = array_merge($latestMutable, $payload);
+                }
+            }
+
+            $c['narrative_attributes'] = RaceAttributeCalculator::buildNarrativeAttributes(
+                $agg['effective'],
+                $phys['height_cm'],
+                $phys['weight_kg'],
+                $raceData,
+                $phys['age_years'],
+                $phys['adult_age'],
+                $bodyType,
+                $latestMutable,
+                $agg['active_external_labels'],
+            );
+        }
+        unset($c);
+
+        return $contracts;
+    }
+
+    /**
      * Compute a deterministic positive 31-bit visual seed from an actor ID (aligned with go-chat DeriveVisualSeed).
      */
     private static function deriveVisualSeed(string $actorId): int
@@ -1416,6 +1652,22 @@ final class PlayerCharacterService
 
         $starterId = strtoupper((string) Str::ulid());
         $resolvedStart = $this->resolveStartingLocationWithPosition(null, $policy['world_id'], $startTs);
+        $starterVis = $this->normalizeWhitelistedVisibility(
+            ['appearance_template' => $policy['default_appearance_template']],
+            $policy,
+        );
+        $pack = $this->worldPacks?->getInternalWorldPack($policy['world_id']);
+        $raceData = RaceAttributeCalculator::findRaceData(
+            is_array($pack['races'] ?? null) ? $pack['races'] : [],
+            (string) ($starterVis['race'] ?? '人類'),
+        );
+        $genPhys = RaceAttributeCalculator::generateForCharacter(
+            $raceData,
+            (string) ($starterVis['gender'] ?? '未指定'),
+            (string) ($starterVis['body_type'] ?? '一般體型'),
+            $starterId,
+        );
+
         $starter = PlayerCharacter::query()->create([
             'id' => $starterId,
             'user_sub' => $userSub,
@@ -1430,10 +1682,7 @@ final class PlayerCharacterService
             'is_active' => true,
             'appearance_template' => $policy['default_appearance_template'],
             'visual_seed' => self::deriveVisualSeed($starterId),
-            'visibility_profile' => $this->normalizeWhitelistedVisibility(
-                ['appearance_template' => $policy['default_appearance_template']],
-                $policy,
-            ),
+            'visibility_profile' => $starterVis,
             'identity_card' => $this->defaultIdentityCard($startTime, $policy['default_origin_label']),
             'starting_star_time' => $startTime,
             'current_star_time' => $startTime,
@@ -1441,6 +1690,11 @@ final class PlayerCharacterService
             'birth_star_year' => $birth['birth_star_year'],
             'birth_star_timestamp' => $birth['birth_star_timestamp'],
             'age' => $age,
+            'adult_height_cm' => $genPhys['adult_height_cm'],
+            'adult_weight_kg' => $genPhys['adult_weight_kg'],
+            'natural_lifespan_years' => $genPhys['natural_lifespan_years'],
+            'base_attributes' => $genPhys['base_attributes'],
+            'appearance_profile' => $genPhys['appearance_profile'],
             'suspected_fields' => [],
             'card_history' => [
                 [
@@ -1454,6 +1708,8 @@ final class PlayerCharacterService
                 ],
             ],
         ]);
+
+        $this->seedInitialMutableAppearanceState($policy['world_id'], $starterId, $startTime, $startTs, $genPhys['mutable_appearance']);
 
         $this->economy?->provisionStarterAssetsForCharacter($starter, $policy, [], $startTs);
 
@@ -1795,6 +2051,32 @@ final class PlayerCharacterService
                     ];
 
                     $charId = strtoupper((string) Str::ulid());
+                    $pack = $this->worldPacks?->getInternalWorldPack($cleanWorldId);
+                    $raceData = is_array($preview['custom_race'] ?? null)
+                        ? $preview['custom_race']
+                        : RaceAttributeCalculator::findRaceData(
+                            is_array($pack['races'] ?? null) ? $pack['races'] : [],
+                            $finalRace,
+                        );
+                    $fallbackGen = RaceAttributeCalculator::generateForCharacter(
+                        $raceData,
+                        $visibility['gender'],
+                        $visibility['body_type'],
+                        $charId,
+                    );
+                    $adultHeightCm = (int) ($preview['adult_height_cm'] ?? $fallbackGen['adult_height_cm']);
+                    $adultWeightCm = (int) ($preview['adult_weight_kg'] ?? $fallbackGen['adult_weight_kg']);
+                    $lifespanYears = (int) ($preview['natural_lifespan_years'] ?? $fallbackGen['natural_lifespan_years']);
+                    $baseAttributes = is_array($preview['base_attributes'] ?? null)
+                        ? $preview['base_attributes']
+                        : $fallbackGen['base_attributes'];
+                    $appProfile = is_array($preview['appearance_profile'] ?? null)
+                        ? $preview['appearance_profile']
+                        : $fallbackGen['appearance_profile'];
+                    $mutableApp = is_array($preview['mutable_appearance'] ?? null)
+                        ? $preview['mutable_appearance']
+                        : $fallbackGen['mutable_appearance'];
+
                     $created = PlayerCharacter::query()->create([
                         'id' => $charId,
                         'user_sub' => $userSub,
@@ -1817,9 +2099,16 @@ final class PlayerCharacterService
                         'birth_star_year' => $birth['birth_star_year'],
                         'birth_star_timestamp' => $birth['birth_star_timestamp'],
                         'age' => $age,
+                        'adult_height_cm' => $adultHeightCm,
+                        'adult_weight_kg' => $adultWeightCm,
+                        'natural_lifespan_years' => $lifespanYears,
+                        'base_attributes' => $baseAttributes,
+                        'appearance_profile' => $appProfile,
                         'suspected_fields' => [],
                         'card_history' => $history,
                     ]);
+
+                    $this->seedInitialMutableAppearanceState($cleanWorldId, $charId, $startTime, $startTs, $mutableApp);
 
                     $this->economy?->provisionAdvancedStarterAssets(
                         $created,

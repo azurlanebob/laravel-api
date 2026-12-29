@@ -191,19 +191,27 @@ final class WorldPackService
             }
         }
 
+        $balanced = \App\Modules\PlayerIdentity\Support\RaceAttributeCalculator::enforceCustomRaceBalance($race);
+
         $existingRaces[] = [
             'key' => $key,
             'label' => $label,
+            'playable' => true,
+            'entity_kind' => 'sentient',
+            'size_tier' => (string) ($balanced['size_tier'] ?? 'medium'),
             'translations' => is_array($race['translations'] ?? null) ? $race['translations'] : ['en' => $key, 'zh-TW' => $label],
             'public_description' => (string) ($race['public_description'] ?? $label),
             'visual_traits' => (string) ($race['visual_traits'] ?? $race['public_description'] ?? $label),
             'visual_prompt_en' => (string) ($race['visual_prompt_en'] ?? 'fantasy humanoid traveler'),
-            'natural_lifespan_years' => isset($race['natural_lifespan_years']) && (int) $race['natural_lifespan_years'] > 0
-                ? (int) $race['natural_lifespan_years']
-                : 100,
-            'lifespan_variance_pct' => isset($race['lifespan_variance_pct']) && (int) $race['lifespan_variance_pct'] > 0
-                ? (int) $race['lifespan_variance_pct']
-                : 20,
+            'mandatory_visual_traits_en' => (string) ($balanced['mandatory_visual_traits_en'] ?? 'fantasy humanoid proportions'),
+            'height_range_cm' => $balanced['height_range_cm'],
+            'weight_range_kg' => $balanced['weight_range_kg'],
+            'attribute_ranges' => $balanced['attribute_ranges'],
+            'skin_tone_range' => $balanced['skin_tone_range'],
+            'allowed_eye_colors' => $balanced['allowed_eye_colors'],
+            'allowed_hair_colors' => $balanced['allowed_hair_colors'],
+            'natural_lifespan_years' => (int) ($balanced['natural_lifespan_years'] ?? 100),
+            'lifespan_variance_pct' => (int) ($balanced['lifespan_variance_pct'] ?? 20),
         ];
 
         $world->races = $existingRaces;
