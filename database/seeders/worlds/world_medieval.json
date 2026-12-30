@@ -118,6 +118,12 @@
       "region_name": "港邊王領",
       "calendar_id": "orion"
     },
+    "repair_pricing": {
+      "min_fee_copper": 5,
+      "base_value_multiplier": 0.5,
+      "default_item_base_value": 60,
+      "target_condition_score": 100
+    },
     "spatial_config": {
       "unit": "meter",
       "chunk_size_m": 1000,
