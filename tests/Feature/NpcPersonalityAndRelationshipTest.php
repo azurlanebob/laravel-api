@@ -187,4 +187,70 @@ final class NpcPersonalityAndRelationshipTest extends TestCase
         $this->assertSame('character', $list[0]['visibility']);
         $this->assertSame('自報姓名為「亞瑟」', $list[0]['fact_content']);
     }
+
+    public function test_bob54_7d_integrity_backfill_and_npc_to_npc_relationships(): void
+    {
+        $now = now('UTC');
+        DB::table('npcs')->insert([
+            'id' => 'npc-legacy-6d-rogue',
+            'world_id' => 'world_medieval',
+            'name' => '扒手・傑克',
+            'race' => '人類',
+            'rpg_class' => '盜賊',
+            'persona_prompt' => '鬼祟的街頭扒手。',
+            'speaking_style' => '閃爍其詞',
+            'personality_profile' => json_encode([
+                'courage' => 42,
+                'suspicion' => 85,
+                'proactivity' => 75,
+                'altruism' => 18,
+                'extroversion' => 40,
+                'directness' => 22,
+            ], JSON_UNESCAPED_UNICODE),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $migration = require database_path('migrations/2026_12_30_000031_add_npc_integrity_goals_and_relationships.php');
+        $migration->up();
+
+        $migrated = DB::table('npcs')->where('id', 'npc-legacy-6d-rogue')->first();
+        $this->assertNotNull($migrated);
+        $profile = json_decode((string) $migrated->personality_profile, true);
+        $this->assertSame(24, $profile['integrity']);
+        $this->assertSame(18, $profile['altruism']);
+
+        // Store both character-targeted and NPC-targeted relationships with trust & subjective evaluation
+        $charRel = NpcPlayerRelationship::query()->create([
+            'id' => '01JREL00000000000000000011',
+            'world_id' => 'world_medieval',
+            'npc_id' => 'npc-innkeeper',
+            'target_type' => NpcPlayerRelationship::TARGET_TYPE_CHARACTER,
+            'target_character_id' => '01JCHAR0000000000000000009',
+            'acquaintance_status' => 'familiar',
+            'affinity' => 55,
+            'trust' => -35,
+            'evaluation_summary' => '喜歡聽他說笑話，但絕不能讓他經手酒館錢匣。',
+            'short_term_agenda' => '留意他今晚是否會付清上週酒錢。',
+            'pending_hook' => '追問上週那筆酒錢的下落',
+            'pending_debt' => 15,
+            'pending_debt_currency_id' => 'orion_standard',
+        ]);
+        $npcRel = NpcPlayerRelationship::query()->create([
+            'id' => '01JREL00000000000000000012',
+            'world_id' => 'world_medieval',
+            'npc_id' => 'npc-innkeeper',
+            'target_type' => NpcPlayerRelationship::TARGET_TYPE_NPC,
+            'target_character_id' => 'npc-dyn-01JF0000000000000000000001',
+            'acquaintance_status' => 'hostile',
+            'affinity' => -50,
+            'trust' => -80,
+            'evaluation_summary' => '手腳不乾淨的街頭混混，進店得盯緊錢箱。',
+        ]);
+
+        $this->assertSame(-35, $charRel->toInternalArray()['trust']);
+        $this->assertSame(15, $charRel->toInternalArray()['pending_debt']);
+        $this->assertSame('npc', $npcRel->toInternalArray()['target_type']);
+        $this->assertSame(-80, $npcRel->toInternalArray()['trust']);
+    }
 }
