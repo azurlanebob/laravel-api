@@ -52,4 +52,17 @@ return [
         'timeout' => (int) env('GO_CHAT_TIMEOUT_SEC', 20),
     ],
 
+    'google' => [
+        'client_id' => trim((string) env('GOOGLE_CLIENT_ID', '')),
+        'jwks_url' => trim((string) env('GOOGLE_JWKS_URL', 'https://www.googleapis.com/oauth2/v3/certs')),
+    ],
+
+    'admin' => [
+        'allowed_emails' => array_values(array_filter(array_map(
+            static fn (string $email): string => mb_strtolower(trim($email)),
+            explode(',', (string) env('ADMIN_ALLOWED_EMAILS', '')),
+        ))),
+        'debug_api_key' => trim((string) env('ADMIN_DEBUG_API_KEY', '')),
+    ],
+
 ];
