@@ -70,6 +70,51 @@ final class AdminInspectorController
         return response()->json($result);
     }
 
+    public function characters(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'world_id' => ['nullable', 'string', 'max:64'],
+            'q' => ['nullable', 'string', 'max:120'],
+            'as_of_star_timestamp' => ['nullable', 'integer', 'min:0'],
+            'sort_by' => ['nullable', 'string', 'in:star_time,created_at'],
+        ]);
+
+        $worldId = trim((string) ($validated['world_id'] ?? World::DEFAULT_WORLD_ID)) ?: World::DEFAULT_WORLD_ID;
+
+        return response()->json(
+            $this->service->listCharacters([
+                'world_id' => $worldId,
+                'q' => (string) ($validated['q'] ?? ''),
+                'as_of_star_timestamp' => isset($validated['as_of_star_timestamp']) ? (int) $validated['as_of_star_timestamp'] : null,
+                'sort_by' => (string) ($validated['sort_by'] ?? 'star_time'),
+            ]),
+        );
+    }
+
+    public function showCharacter(Request $request, string $characterId): JsonResponse
+    {
+        $validated = $request->validate([
+            'world_id' => ['nullable', 'string', 'max:64'],
+            'as_of_star_timestamp' => ['nullable', 'integer', 'min:0'],
+            'sort_by' => ['nullable', 'string', 'in:star_time,created_at'],
+        ]);
+
+        $result = $this->service->inspectCharacter($characterId, [
+            'world_id' => isset($validated['world_id']) ? trim((string) $validated['world_id']) : null,
+            'as_of_star_timestamp' => isset($validated['as_of_star_timestamp']) ? (int) $validated['as_of_star_timestamp'] : null,
+            'sort_by' => (string) ($validated['sort_by'] ?? 'star_time'),
+        ]);
+
+        if ($result === null) {
+            return response()->json([
+                'message' => 'Character not found.',
+                'code' => 'CHARACTER_NOT_FOUND',
+            ], 404);
+        }
+
+        return response()->json($result);
+    }
+
     public function showItem(Request $request, string $inventoryId): JsonResponse
     {
         $validated = $request->validate([

@@ -585,6 +585,68 @@ final class AdminInspectorTest extends TestCase
             ->assertJsonPath('item.id', $itemId)
             ->assertJsonPath('provenance.0.is_future', false)
             ->assertJsonPath('provenance.1.is_future', true);
+
+        // 5. Player Characters list & time-slice detail inspector (attributes, physical, relationships, knowledge)
+        DB::table('player_characters')->where('id', 'char-meg')->update([
+            'adult_height_cm' => 166,
+            'adult_weight_kg' => 55,
+            'natural_lifespan_years' => 100,
+            'base_attributes' => json_encode(['strength' => 52, 'constitution' => 58, 'agility' => 64, 'magic' => 70]),
+        ]);
+        DB::table('world_entity_states')->insert([
+            [
+                'id' => strtoupper((string) Str::ulid()),
+                'world_id' => 'world_medieval',
+                'entity_type' => 'actor_training',
+                'entity_id' => 'char-meg',
+                'status' => 'active',
+                'state_payload' => json_encode(['agility_delta' => 6]),
+                'summary_en' => 'Archery agility drills',
+                'summary_original' => '箭術敏捷鍛鍊',
+                'source_locale' => 'zh-TW',
+                'effective_star_timestamp' => $t1 - 2,
+                'created_at' => $now,
+            ],
+            [
+                'id' => strtoupper((string) Str::ulid()),
+                'world_id' => 'world_medieval',
+                'entity_type' => 'actor_training',
+                'entity_id' => 'char-meg',
+                'status' => 'active',
+                'state_payload' => json_encode(['magic_delta' => 8]),
+                'summary_en' => 'Future arcane meditation',
+                'summary_original' => '未來魔力冥想',
+                'source_locale' => 'zh-TW',
+                'effective_star_timestamp' => $t1 + 360,
+                'created_at' => $now,
+            ],
+        ]);
+
+        $charList = $this->withHeaders($headers)
+            ->getJson('/v1/admin/inspector/characters?world_id=world_medieval')
+            ->assertOk();
+        $charList->assertJsonPath('meta.counts.characters', 2);
+        $charList->assertJsonCount(2, 'data');
+
+        $charDetail = $this->withHeaders($headers)
+            ->getJson("/v1/admin/inspector/characters/char-meg?world_id=world_medieval&as_of_star_timestamp={$t1}")
+            ->assertOk();
+        $charDetail->assertJsonPath('snapshot.identity.name', 'Meg');
+        $charDetail->assertJsonPath('snapshot.physical.adult_height_cm', 166);
+        $charDetail->assertJsonPath('snapshot.physical.adult_weight_kg', 55);
+        $charDetail->assertJsonPath('snapshot.attributes.stats.agility.base', 64);
+        $charDetail->assertJsonPath('snapshot.attributes.stats.agility.training_delta', 6);
+        $charDetail->assertJsonPath('snapshot.attributes.stats.agility.effective', 70);
+        // Future training (> T1) must be excluded at anchor T1!
+        $charDetail->assertJsonPath('snapshot.attributes.stats.magic.training_delta', 0);
+        $charDetail->assertJsonPath('snapshot.attributes.stats.magic.effective', 70);
+        $charDetail->assertJsonCount(1, 'snapshot.npc_relationships');
+        $charDetail->assertJsonCount(1, 'snapshot.npc_knowledge');
+        $charDetail->assertJsonPath('snapshot.npc_knowledge.0.fact_value', 'Meg carries a royal seal.');
+
+        $this->withHeaders($headers)
+            ->getJson('/v1/admin/inspector/characters/non-existent-char')
+            ->assertNotFound();
     }
 
     /**

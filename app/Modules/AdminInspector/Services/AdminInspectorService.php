@@ -105,6 +105,7 @@ final class AdminInspectorService
             'total' => 0,
             'sentient' => 0,
             'creature' => 0,
+            'characters' => count($characters),
             'present' => 0,
             'errand' => 0,
             'departed' => 0,
@@ -502,6 +503,587 @@ final class AdminInspectorService
                     'historical_items' => $assetsPanel['historical_items'],
                     'spatial_trajectory' => $assetsPanel['spatial_trajectory'],
                 ],
+            ],
+            'timeline_events' => $timelineEvents,
+        ];
+    }
+
+    /**
+     * List all player characters in a world with summary stats, lifespan, and asset counts.
+     *
+     * @param  array{
+     *     world_id?: string,
+     *     q?: string,
+     *     as_of_star_timestamp?: ?int,
+     *     sort_by?: string
+     * }  $filters
+     * @return array<string, mixed>
+     */
+    public function listCharacters(array $filters = []): array
+    {
+        $worldId = trim((string) ($filters['world_id'] ?? World::DEFAULT_WORLD_ID)) ?: World::DEFAULT_WORLD_ID;
+        $search = mb_strtolower(trim((string) ($filters['q'] ?? '')));
+        $anchorTs = isset($filters['as_of_star_timestamp']) && $filters['as_of_star_timestamp'] !== null
+            ? (int) $filters['as_of_star_timestamp']
+            : null;
+        $sortBy = ($filters['sort_by'] ?? 'star_time') === 'created_at' ? 'created_at' : 'star_time';
+
+        $characters = $this->loadWorldCharacters($worldId);
+        $anchor = $this->resolveAnchor($worldId, null, $anchorTs, $sortBy, $characters);
+
+        $rows = $this->hasTableCached('player_characters')
+            ? DB::table('player_characters')
+                ->where('world_id', $worldId)
+                ->orderByDesc('is_active')
+                ->orderByDesc('updated_at')
+                ->get()
+                ->all()
+            : [];
+
+        $charIds = array_map(static fn (object $r): string => (string) $r->id, $rows);
+        $avatarsByChar = $this->loadAvatarsGrouped($worldId, $charIds, ActorAvatar::ACTOR_TYPE_CHARACTER);
+        $walletCounts = $this->countOwnerRows('wallets', $worldId, Wallet::OWNER_CHARACTER, $charIds);
+        $heldItemCounts = $this->countOwnerRows('inventories', $worldId, InventoryItem::OWNER_CHARACTER, $charIds);
+
+        $npcCounts = ['sentient' => 0, 'creature' => 0];
+        if ($this->hasTableCached('npcs')) {
+            $npcRows = DB::table('npcs')->where('world_id', $worldId)->select(['entity_kind'])->get();
+            foreach ($npcRows as $nr) {
+                $k = $this->normalizeEntityKind($nr->entity_kind ?? 'sentient');
+                $npcCounts[$k] = ($npcCounts[$k] ?? 0) + 1;
+            }
+        }
+
+        $items = [];
+        foreach ($rows as $row) {
+            $charId = (string) $row->id;
+            $vis = $this->decodeJson($row->visibility_profile ?? null, []);
+            $race = (string) ($vis['race'] ?? '人類');
+            $gender = (string) ($vis['gender'] ?? '未指定');
+            $bodyType = (string) ($vis['body_type'] ?? '一般體型');
+            $startingLocation = (string) ($row->starting_location ?? '');
+            $currentTs = (int) ($row->current_star_timestamp ?? 0);
+            $evalTs = $anchorTs ?? ($currentTs > 0 ? $currentTs : StarCalendar::toTimestamp(StarCalendar::defaultStartTime()));
+
+            if ($search !== '') {
+                $haystack = mb_strtolower(implode(' ', array_filter([
+                    $charId,
+                    (string) ($row->name ?? ''),
+                    (string) ($row->user_sub ?? ''),
+                    $race,
+                    $gender,
+                    $startingLocation,
+                ])));
+                if (! str_contains($haystack, $search)) {
+                    continue;
+                }
+            }
+
+            $lifespanRow = (object) [
+                'age_at_spawn' => isset($row->age) ? (int) $row->age : 20,
+                'natural_lifespan_years' => isset($row->natural_lifespan_years) ? (int) $row->natural_lifespan_years : 100,
+                'birth_star_timestamp' => $row->birth_star_timestamp ?? null,
+                'expected_death_star_timestamp' => null,
+                'death_star_timestamp' => null,
+            ];
+            $lifespan = $this->buildLifespanSnapshot($lifespanRow, [], $anchorTs, $evalTs);
+            $avatars = $avatarsByChar[$charId] ?? [];
+            $avatarUrl = $this->resolveAvatarUrlForTimestamp($row, $avatars, $anchorTs ?? ($currentTs > 0 ? $currentTs : null));
+            $baseAttrs = $this->decodeJson($row->base_attributes ?? null, []);
+
+            $items[] = [
+                'id' => $charId,
+                'user_sub' => (string) ($row->user_sub ?? ''),
+                'world_id' => (string) ($row->world_id ?? $worldId),
+                'name' => (string) ($row->name ?? '無名旅人'),
+                'is_active' => (bool) ($row->is_active ?? false),
+                'race' => $race,
+                'gender' => $gender,
+                'body_type' => $bodyType,
+                'appearance_template' => (string) ($row->appearance_template ?: ($vis['appearance_template'] ?? 'ordinary')),
+                'starting_location' => $startingLocation,
+                'current_star_timestamp' => $currentTs,
+                'current_star_label' => self::formatStarLabel($currentTs),
+                'adult_height_cm' => isset($row->adult_height_cm) && (int) $row->adult_height_cm > 0 ? (int) $row->adult_height_cm : null,
+                'adult_weight_kg' => isset($row->adult_weight_kg) && (int) $row->adult_weight_kg > 0 ? (int) $row->adult_weight_kg : null,
+                'base_attributes' => $baseAttrs !== [] ? $baseAttrs : null,
+                'lifespan' => $lifespan,
+                'avatar_url' => $avatarUrl,
+                'counts' => [
+                    'wallets' => $walletCounts[$charId] ?? 0,
+                    'held_items' => $heldItemCounts[$charId] ?? 0,
+                ],
+                'created_at' => $this->toIso8601($row->created_at ?? null),
+                'updated_at' => $this->toIso8601($row->updated_at ?? null),
+            ];
+        }
+
+        return [
+            'meta' => [
+                'world_id' => $worldId,
+                'anchor' => $anchor,
+                'characters' => $characters,
+                'worlds' => $this->loadAvailableWorlds(),
+                'counts' => [
+                    'total' => count($items),
+                    'sentient' => $npcCounts['sentient'],
+                    'creature' => $npcCounts['creature'],
+                    'characters' => count($rows),
+                    'present' => 0,
+                    'errand' => 0,
+                    'departed' => 0,
+                    'dead' => 0,
+                ],
+            ],
+            'data' => $items,
+        ];
+    }
+
+    /**
+     * Single-source-of-truth Time-Slice inspector for a Player Character.
+     *
+     * @param  array{
+     *     world_id?: ?string,
+     *     as_of_star_timestamp?: ?int,
+     *     sort_by?: string
+     * }  $options
+     * @return ?array<string, mixed>
+     */
+    public function inspectCharacter(string $characterId, array $options = []): ?array
+    {
+        if (! $this->hasTableCached('player_characters')) {
+            return null;
+        }
+
+        $query = DB::table('player_characters')->where('id', $characterId);
+        if (! empty($options['world_id'])) {
+            $query->where('world_id', trim((string) $options['world_id']));
+        }
+        $row = $query->first();
+        if ($row === null) {
+            return null;
+        }
+
+        $worldId = (string) ($row->world_id ?: World::DEFAULT_WORLD_ID);
+        $sortBy = ($options['sort_by'] ?? 'star_time') === 'created_at' ? 'created_at' : 'star_time';
+        $anchorTs = isset($options['as_of_star_timestamp']) && $options['as_of_star_timestamp'] !== null
+            ? (int) $options['as_of_star_timestamp']
+            : null;
+
+        $characters = $this->loadWorldCharacters($worldId);
+        $anchor = $this->resolveAnchor($worldId, null, $anchorTs, $sortBy, $characters);
+
+        $currentTs = (int) ($row->current_star_timestamp ?? 0);
+        $startTimeArr = $this->decodeJson($row->starting_star_time ?? null, StarCalendar::defaultStartTime());
+        $startTs = StarCalendar::toTimestamp(StarCalendar::normalize($startTimeArr));
+        $evalTs = $anchorTs ?? ($currentTs > 0 ? $currentTs : $startTs);
+
+        $charStatesByType = $this->loadEntityStatesForEntityByTypes($worldId, [
+            WorldEntityState::ENTITY_ACTOR_TRAINING,
+            WorldEntityState::ENTITY_ACTOR_EXTERNAL_BONUS,
+            WorldEntityState::ENTITY_ACTOR_APPEARANCE_STATE,
+        ], $characterId);
+        $trainingStates = $charStatesByType[WorldEntityState::ENTITY_ACTOR_TRAINING] ?? [];
+        $externalStates = $charStatesByType[WorldEntityState::ENTITY_ACTOR_EXTERNAL_BONUS] ?? [];
+        $mutableAppearanceStates = $charStatesByType[WorldEntityState::ENTITY_ACTOR_APPEARANCE_STATE] ?? [];
+
+        $avatars = $this->loadAvatars($worldId, $characterId, ActorAvatar::ACTOR_TYPE_CHARACTER);
+        $npcNameMap = $this->loadNpcNameMap($worldId);
+        $locationsById = $this->loadLocationNameMap($worldId);
+        $charNameMap = [];
+        foreach ($characters as $c) {
+            $charNameMap[$c['id']] = $c['name'];
+        }
+
+        $vis = $this->decodeJson($row->visibility_profile ?? null, []);
+        $card = $this->decodeJson($row->identity_card ?? null, []);
+        $suspectedFields = $this->decodeJson($row->suspected_fields ?? null, []);
+        $cardHistory = $this->decodeJson($row->card_history ?? null, []);
+
+        $lifespanRow = (object) [
+            'age_at_spawn' => isset($row->age) ? (int) $row->age : 20,
+            'natural_lifespan_years' => isset($row->natural_lifespan_years) ? (int) $row->natural_lifespan_years : 100,
+            'birth_star_timestamp' => $row->birth_star_timestamp ?? null,
+            'expected_death_star_timestamp' => null,
+            'death_star_timestamp' => null,
+        ];
+        $lifespan = $this->buildLifespanSnapshot($lifespanRow, [], $anchorTs, $evalTs);
+        $physical = $this->buildPhysicalSnapshot($row, $mutableAppearanceStates, $lifespan, $anchorTs, $evalTs);
+        $attributes = $this->buildAttributesSnapshot($row, $trainingStates, $externalStates, $anchorTs, $evalTs);
+
+        // Wallets & Inventories
+        $wallets = [];
+        if ($this->hasTableCached('wallets')) {
+            $currencies = $this->hasTableCached('currencies')
+                ? Currency::query()->where('world_id', $worldId)->get()->keyBy('id')
+                : collect();
+            $walletRows = Wallet::query()
+                ->where('world_id', $worldId)
+                ->where('owner_type', Wallet::OWNER_CHARACTER)
+                ->where('owner_id', $characterId)
+                ->get();
+            foreach ($walletRows as $w) {
+                $curr = $currencies->get($w->currency_id);
+                $wallets[] = $w->toContractArray($curr instanceof Currency ? $curr : null);
+            }
+        }
+
+        $currentInventories = [];
+        $heldIds = [];
+        $templates = $this->hasTableCached('item_templates')
+            ? ItemTemplate::query()->where('world_id', $worldId)->get()->keyBy('id')
+            : collect();
+        if ($this->hasTableCached('inventories')) {
+            $invRows = InventoryItem::query()
+                ->where('world_id', $worldId)
+                ->where('owner_type', InventoryItem::OWNER_CHARACTER)
+                ->where('owner_id', $characterId)
+                ->orderBy('acquired_star_timestamp')
+                ->get();
+            foreach ($invRows as $inv) {
+                $tpl = $inv->template_id !== null ? $templates->get($inv->template_id) : null;
+                $acqTs = (int) ($inv->acquired_star_timestamp ?? 0);
+                $currentInventories[] = [
+                    'id' => (string) $inv->id,
+                    'template_id' => $inv->template_id,
+                    'canonical_name' => ($tpl instanceof ItemTemplate ? $tpl->canonical_name : null) ?: ($inv->custom_name ?: $inv->original_name ?: $inv->id),
+                    'original_name' => $inv->original_name,
+                    'custom_name' => $inv->custom_name,
+                    'translations' => $inv->translations ?: ($tpl instanceof ItemTemplate ? $tpl->translations : []),
+                    'category' => $inv->category ?: ($tpl instanceof ItemTemplate ? $tpl->category : 'misc'),
+                    'quantity' => (int) $inv->quantity,
+                    'item_status' => (string) $inv->item_status,
+                    'condition_score' => $inv->condition_score !== null ? (int) $inv->condition_score : null,
+                    'is_trackable' => (bool) $inv->is_trackable,
+                    'acquired_star_timestamp' => $acqTs,
+                    'acquired_star_label' => self::formatStarLabel($acqTs),
+                    'updated_star_timestamp' => (int) ($inv->updated_star_timestamp ?? 0),
+                    'terminated_star_timestamp' => $inv->terminated_star_timestamp !== null ? (int) $inv->terminated_star_timestamp : null,
+                    'is_future' => $anchorTs !== null && $acqTs > $anchorTs,
+                ];
+                $heldIds[(string) $inv->id] = true;
+            }
+        }
+
+        // Historical item provenance touching this character
+        $allItemStates = $this->loadAllStatesByTypes($worldId, [WorldEntityState::ENTITY_ITEM])[WorldEntityState::ENTITY_ITEM] ?? [];
+        $historicalGrouped = [];
+        $itemEvents = [];
+        if ($allItemStates !== []) {
+            $touchedItemIds = $heldIds;
+            foreach ($allItemStates as $st) {
+                if ($this->payloadReferencesCharacter($st['state_payload'], $characterId)) {
+                    $touchedItemIds[(string) $st['entity_id']] = true;
+                }
+            }
+            if ($touchedItemIds !== []) {
+                $invById = $this->hasTableCached('inventories')
+                    ? InventoryItem::query()->whereIn('id', array_keys($touchedItemIds))->get()->keyBy('id')
+                    : collect();
+                foreach ($allItemStates as $st) {
+                    $invId = (string) $st['entity_id'];
+                    if (! isset($touchedItemIds[$invId])) {
+                        continue;
+                    }
+                    $effTs = (int) ($st['effective_star_timestamp'] ?? 0);
+                    $isFuture = $anchorTs !== null && $effTs > $anchorTs;
+                    $payload = $st['state_payload'];
+                    $inv = $invById->get($invId);
+                    $tpl = ($inv instanceof InventoryItem && $inv->template_id !== null) ? $templates->get($inv->template_id) : null;
+                    $itemName = $inv instanceof InventoryItem
+                        ? (($inv->custom_name ?: $inv->original_name) ?: ($tpl instanceof ItemTemplate ? $tpl->canonical_name : $invId))
+                        : $invId;
+
+                    $ev = [
+                        'id' => $st['id'],
+                        'inventory_id' => $invId,
+                        'item_name' => $itemName,
+                        'status' => $st['status'],
+                        'summary_en' => $st['summary_en'],
+                        'summary_original' => $st['summary_original'],
+                        'from_owner' => $this->resolveOwnerPayload($payload['from_owner'] ?? null, $charNameMap, $npcNameMap, $locationsById),
+                        'to_owner' => $this->resolveOwnerPayload($payload['to_owner'] ?? null, $charNameMap, $npcNameMap, $locationsById),
+                        'effective_star_timestamp' => $effTs,
+                        'effective_star_label' => self::formatStarLabel($effTs),
+                        'created_at' => $st['created_at'],
+                        'is_future' => $isFuture,
+                    ];
+                    $itemEvents[] = $ev;
+                    if (! isset($historicalGrouped[$invId])) {
+                        $historicalGrouped[$invId] = [
+                            'inventory_id' => $invId,
+                            'item_name' => $itemName,
+                            'category' => $inv instanceof InventoryItem ? ($inv->category ?: 'misc') : 'misc',
+                            'current_status' => $inv instanceof InventoryItem ? (string) $inv->item_status : 'unknown',
+                            'currently_held' => isset($heldIds[$invId]),
+                            'events' => [],
+                        ];
+                    }
+                    $historicalGrouped[$invId]['events'][] = $ev;
+                }
+            }
+        }
+
+        // NPC Relationships toward this character
+        $npcRelationships = [];
+        if ($this->hasTableCached('npc_player_relationships')) {
+            $hasTargetType = $this->hasColumnCached('npc_player_relationships', 'target_type');
+            $relQuery = DB::table('npc_player_relationships')
+                ->where('world_id', $worldId)
+                ->where('target_character_id', $characterId);
+            if ($hasTargetType) {
+                $relQuery->where('target_type', 'character');
+            }
+            foreach ($relQuery->orderByDesc('updated_at')->get() as $rel) {
+                $nid = (string) $rel->npc_id;
+                $thoughts = $this->decodeJson($rel->recent_thoughts ?? null, []);
+                $npcRelationships[] = [
+                    'npc_id' => $nid,
+                    'npc_name' => $npcNameMap[$nid] ?? $nid,
+                    'acquaintance_status' => (string) ($rel->acquaintance_status ?? 'stranger'),
+                    'affinity' => (int) ($rel->affinity ?? 0),
+                    'trust' => (int) ($rel->trust ?? 0),
+                    'evaluation_summary' => (string) ($rel->evaluation_summary ?? ''),
+                    'impression_tags' => $this->decodeJson($rel->impression_tags ?? null, []),
+                    'active_agenda' => $rel->short_term_agenda ?? ($rel->active_agenda ?? null),
+                    'pending_hook' => $rel->pending_hook ?? null,
+                    'pending_debt_amount' => isset($rel->pending_debt) ? (int) $rel->pending_debt : (isset($rel->pending_debt_amount) ? (int) $rel->pending_debt_amount : 0),
+                    'pending_debt_currency_id' => $rel->pending_debt_currency_id ?? null,
+                    'recent_thoughts' => $thoughts,
+                    'updated_at' => $this->toIso8601($rel->updated_at ?? null),
+                ];
+            }
+        }
+
+        // NPC Knowledge about this character
+        $npcKnowledge = [];
+        if ($this->hasTableCached('npc_character_knowledge')) {
+            $kRows = DB::table('npc_character_knowledge')
+                ->where('world_id', $worldId)
+                ->where('target_character_id', $characterId)
+                ->orderBy('learned_star_timestamp')
+                ->get();
+            foreach ($kRows as $kr) {
+                $nid = (string) $kr->npc_id;
+                $ts = (int) ($kr->learned_star_timestamp ?? 0);
+                $npcKnowledge[] = [
+                    'id' => (string) $kr->id,
+                    'npc_id' => $nid,
+                    'npc_name' => $npcNameMap[$nid] ?? $nid,
+                    'fact_key' => (string) ($kr->fact_category ?? ($kr->fact_key ?? '')),
+                    'fact_value' => (string) ($kr->fact_content ?? ($kr->fact_value ?? '')),
+                    'is_suspected' => (bool) ($kr->is_suspected ?? false),
+                    'visibility' => (string) ($kr->visibility ?? 'character'),
+                    'source' => (string) ($kr->source_type ?? ($kr->source ?? '')),
+                    'learned_star_timestamp' => $ts,
+                    'learned_star_label' => self::formatStarLabel($ts),
+                    'created_at' => $this->toIso8601($kr->created_at ?? null),
+                    'is_future' => $anchorTs !== null && $ts > $anchorTs,
+                ];
+            }
+        }
+
+        // Unified timeline events for this character
+        $timelineEvents = [];
+        foreach ($trainingStates as $st) {
+            $ts = (int) ($st['effective_star_timestamp'] ?? 0);
+            $timelineEvents[] = [
+                'id' => 'train-'.$st['id'],
+                'category' => 'training',
+                'title' => '後天鍛鍊紀錄',
+                'summary' => $st['summary_original'] ?: ($st['summary_en'] ?: '能力訓練調整'),
+                'star_timestamp' => $ts,
+                'star_label' => self::formatStarLabel($ts),
+                'created_at' => $st['created_at'],
+                'is_future' => $anchorTs !== null && $ts > $anchorTs,
+                'is_active_at_anchor' => $anchorTs === null || $ts <= $anchorTs,
+                'causal_character_id' => $characterId,
+                'causal_character_name' => (string) ($row->name ?? ''),
+                'payload' => $st['state_payload'],
+            ];
+        }
+        foreach ($externalStates as $st) {
+            $ts = (int) ($st['effective_star_timestamp'] ?? 0);
+            $timelineEvents[] = [
+                'id' => 'ext-'.$st['id'],
+                'category' => 'external_bonus',
+                'title' => '外部能力加成',
+                'summary' => $st['summary_original'] ?: ($st['summary_en'] ?: '外部狀態／裝備加成'),
+                'star_timestamp' => $ts,
+                'star_label' => self::formatStarLabel($ts),
+                'created_at' => $st['created_at'],
+                'is_future' => $anchorTs !== null && $ts > $anchorTs,
+                'is_active_at_anchor' => $anchorTs === null || $ts <= $anchorTs,
+                'causal_character_id' => $characterId,
+                'causal_character_name' => (string) ($row->name ?? ''),
+                'payload' => $st['state_payload'],
+            ];
+        }
+        foreach ($mutableAppearanceStates as $st) {
+            $ts = (int) ($st['effective_star_timestamp'] ?? 0);
+            $timelineEvents[] = [
+                'id' => 'app-'.$st['id'],
+                'category' => 'appearance',
+                'title' => '外觀狀態變更',
+                'summary' => $st['summary_original'] ?: ($st['summary_en'] ?: '可變外觀更新'),
+                'star_timestamp' => $ts,
+                'star_label' => self::formatStarLabel($ts),
+                'created_at' => $st['created_at'],
+                'is_future' => $anchorTs !== null && $ts > $anchorTs,
+                'is_active_at_anchor' => $anchorTs === null || $ts <= $anchorTs,
+                'causal_character_id' => $characterId,
+                'causal_character_name' => (string) ($row->name ?? ''),
+                'payload' => $st['state_payload'],
+            ];
+        }
+        foreach ($avatars as $av) {
+            $ts = (int) ($av->effective_star_timestamp ?? 0);
+            $timelineEvents[] = [
+                'id' => 'avatar-'.$av->id,
+                'category' => 'avatar',
+                'title' => '立繪生成 ('.($av->trigger_reason ?: 'initial').')',
+                'summary' => (string) ($av->appearance_delta ?: '角色全身立繪更新'),
+                'star_timestamp' => $ts,
+                'star_label' => self::formatStarLabel($ts),
+                'created_at' => $av->created_at?->toIso8601String(),
+                'is_future' => $anchorTs !== null && $ts > $anchorTs,
+                'is_active_at_anchor' => $anchorTs === null || $ts <= $anchorTs,
+                'causal_character_id' => $characterId,
+                'causal_character_name' => (string) ($row->name ?? ''),
+                'payload' => ['image_url' => (string) $av->image_url],
+            ];
+        }
+        foreach ($itemEvents as $ie) {
+            $ts = (int) $ie['effective_star_timestamp'];
+            $timelineEvents[] = [
+                'id' => 'item-'.$ie['id'],
+                'category' => 'item',
+                'title' => '道具流向 · '.$ie['item_name'],
+                'summary' => $ie['summary_original'] ?: ($ie['summary_en'] ?: $ie['status']),
+                'star_timestamp' => $ts,
+                'star_label' => self::formatStarLabel($ts),
+                'created_at' => $ie['created_at'],
+                'is_future' => $ie['is_future'],
+                'is_active_at_anchor' => ! $ie['is_future'],
+                'causal_character_id' => $characterId,
+                'causal_character_name' => (string) ($row->name ?? ''),
+                'payload' => ['inventory_id' => $ie['inventory_id'], 'status' => $ie['status']],
+            ];
+        }
+
+        usort($timelineEvents, static function (array $a, array $b) use ($sortBy): int {
+            if ($sortBy === 'created_at') {
+                return strcmp((string) ($b['created_at'] ?? ''), (string) ($a['created_at'] ?? ''));
+            }
+
+            return ((int) $b['star_timestamp']) <=> ((int) $a['star_timestamp']);
+        });
+
+        // Keyframes for scrubber
+        $keyframes = [];
+        if ($lifespan['birth_star_timestamp'] !== null) {
+            $keyframes[] = [
+                'kind' => 'birth',
+                'label' => '出生',
+                'star_timestamp' => (int) $lifespan['birth_star_timestamp'],
+                'star_label' => (string) $lifespan['birth_star_label'],
+                'is_future' => $anchorTs !== null && (int) $lifespan['birth_star_timestamp'] > $anchorTs,
+            ];
+        }
+        $keyframes[] = [
+            'kind' => 'spawn',
+            'label' => '創角起始',
+            'star_timestamp' => $startTs,
+            'star_label' => self::formatStarLabel($startTs),
+            'is_future' => $anchorTs !== null && $startTs > $anchorTs,
+        ];
+        if ($currentTs > 0 && $currentTs !== $startTs) {
+            $keyframes[] = [
+                'kind' => 'current',
+                'label' => '角色當前進度',
+                'star_timestamp' => $currentTs,
+                'star_label' => self::formatStarLabel($currentTs),
+                'is_future' => $anchorTs !== null && $currentTs > $anchorTs,
+            ];
+        }
+        foreach ($timelineEvents as $ev) {
+            $keyframes[] = [
+                'kind' => $ev['category'],
+                'label' => $ev['title'],
+                'star_timestamp' => (int) $ev['star_timestamp'],
+                'star_label' => (string) $ev['star_label'],
+                'is_future' => (bool) $ev['is_future'],
+            ];
+        }
+        if ($lifespan['expected_death_star_timestamp'] !== null) {
+            $keyframes[] = [
+                'kind' => 'expected_death',
+                'label' => '預計壽終',
+                'star_timestamp' => (int) $lifespan['expected_death_star_timestamp'],
+                'star_label' => (string) $lifespan['expected_death_star_label'],
+                'is_future' => $anchorTs !== null && (int) $lifespan['expected_death_star_timestamp'] > $anchorTs,
+            ];
+        }
+        usort($keyframes, static fn (array $a, array $b): int => ((int) $a['star_timestamp']) <=> ((int) $b['star_timestamp']));
+
+        return [
+            'meta' => [
+                'world_id' => $worldId,
+                'anchor' => $anchor,
+                'eval_star_timestamp' => $evalTs,
+                'eval_star_label' => self::formatStarLabel($evalTs),
+                'characters' => $characters,
+                'worlds' => $this->loadAvailableWorlds(),
+                'keyframes' => $keyframes,
+            ],
+            'snapshot' => [
+                'identity' => [
+                    'id' => $characterId,
+                    'user_sub' => (string) ($row->user_sub ?? ''),
+                    'world_id' => $worldId,
+                    'name' => (string) ($row->name ?? '無名旅人'),
+                    'is_active' => (bool) ($row->is_active ?? false),
+                    'race' => (string) ($vis['race'] ?? '人類'),
+                    'gender' => (string) ($vis['gender'] ?? '未指定'),
+                    'body_type' => (string) ($vis['body_type'] ?? '一般體型'),
+                    'appearance_template' => (string) ($row->appearance_template ?: ($vis['appearance_template'] ?? 'ordinary')),
+                    'appearance_notes' => (string) ($vis['appearance_notes'] ?? '一般長相'),
+                    'starting_location' => (string) ($row->starting_location ?? ''),
+                    'pos_x' => isset($row->pos_x) ? (int) $row->pos_x : 0,
+                    'pos_y' => isset($row->pos_y) ? (int) $row->pos_y : 0,
+                    'pos_z' => isset($row->pos_z) ? (int) $row->pos_z : 0,
+                    'travel_mode' => (string) ($row->travel_mode ?? 'walk'),
+                    'starting_star_timestamp' => $startTs,
+                    'starting_star_label' => self::formatStarLabel($startTs),
+                    'current_star_timestamp' => $currentTs,
+                    'current_star_label' => self::formatStarLabel($currentTs),
+                    'appearance_seed_prompt' => (string) ($row->appearance_seed_prompt ?? ''),
+                    'visual_seed' => isset($row->visual_seed) ? (int) $row->visual_seed : null,
+                    'avatar_url' => $this->resolveAvatarUrlForTimestamp($row, $avatars, $anchorTs ?? ($currentTs > 0 ? $currentTs : null)),
+                ],
+                'lifespan' => $lifespan,
+                'physical' => $physical,
+                'attributes' => $attributes,
+                'identity_card' => [
+                    'visible_equipment' => is_array($vis['visible_equipment'] ?? null) ? $vis['visible_equipment'] : [],
+                    'names' => is_array($card['names'] ?? null) ? $card['names'] : [],
+                    'origins' => is_array($card['origins'] ?? null) ? $card['origins'] : [],
+                    'titles' => is_array($card['titles'] ?? null) ? $card['titles'] : [],
+                    'skills' => is_array($card['skills'] ?? null) ? $card['skills'] : [],
+                    'passives' => is_array($card['passives'] ?? null) ? $card['passives'] : [],
+                    'items' => is_array($card['items'] ?? null) ? $card['items'] : [],
+                    'backstory' => (string) ($card['backstory'] ?? ''),
+                    'suspected_fields' => $suspectedFields,
+                    'card_history' => $cardHistory,
+                ],
+                'avatars' => $this->buildAvatarGallery($avatars, $anchorTs),
+                'assets' => [
+                    'wallets' => $wallets,
+                    'current_inventories' => $currentInventories,
+                    'historical_items' => array_values($historicalGrouped),
+                ],
+                'npc_relationships' => $npcRelationships,
+                'npc_knowledge' => $npcKnowledge,
             ],
             'timeline_events' => $timelineEvents,
         ];
@@ -2352,7 +2934,7 @@ final class AdminInspectorService
     /**
      * @return list<ActorAvatar>
      */
-    private function loadAvatars(string $worldId, string $npcId): array
+    private function loadAvatars(string $worldId, string $actorId, string $actorType = ActorAvatar::ACTOR_TYPE_NPC): array
     {
         if (! $this->hasTableCached('actor_avatars')) {
             return [];
@@ -2360,8 +2942,8 @@ final class AdminInspectorService
 
         return ActorAvatar::query()
             ->where('world_id', $worldId)
-            ->where('actor_type', ActorAvatar::ACTOR_TYPE_NPC)
-            ->where('actor_id', $npcId)
+            ->where('actor_type', $actorType)
+            ->where('actor_id', $actorId)
             ->orderBy('effective_star_timestamp')
             ->orderBy('id')
             ->get()
@@ -2369,20 +2951,20 @@ final class AdminInspectorService
     }
 
     /**
-     * @param  list<string>  $npcIds
+     * @param  list<string>  $actorIds
      * @return array<string, list<ActorAvatar>>
      */
-    private function loadAvatarsGrouped(string $worldId, array $npcIds): array
+    private function loadAvatarsGrouped(string $worldId, array $actorIds, string $actorType = ActorAvatar::ACTOR_TYPE_NPC): array
     {
-        if ($npcIds === [] || ! $this->hasTableCached('actor_avatars')) {
+        if ($actorIds === [] || ! $this->hasTableCached('actor_avatars')) {
             return [];
         }
 
         $grouped = [];
         $rows = ActorAvatar::query()
             ->where('world_id', $worldId)
-            ->where('actor_type', ActorAvatar::ACTOR_TYPE_NPC)
-            ->whereIn('actor_id', $npcIds)
+            ->where('actor_type', $actorType)
+            ->whereIn('actor_id', $actorIds)
             ->orderBy('effective_star_timestamp')
             ->orderBy('id')
             ->get();
@@ -2532,6 +3114,27 @@ final class AdminInspectorService
         }
         foreach (['actor_id', 'thief_npc_id', 'npc_id'] as $idKey) {
             if (($payload[$idKey] ?? '') === $npcId) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function payloadReferencesCharacter(array $payload, string $characterId): bool
+    {
+        foreach (['from_owner', 'to_owner', 'owner'] as $key) {
+            if (is_array($payload[$key] ?? null)
+                && ($payload[$key]['owner_type'] ?? '') === 'character'
+                && ($payload[$key]['owner_id'] ?? '') === $characterId) {
+                return true;
+            }
+        }
+        foreach (['actor_id', 'character_id'] as $idKey) {
+            if (($payload[$idKey] ?? '') === $characterId) {
                 return true;
             }
         }
