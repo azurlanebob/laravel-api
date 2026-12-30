@@ -23,6 +23,8 @@ use Illuminate\Support\Facades\Route;
 Route::get('/healthz', HealthController::class);
 
 Route::prefix('v1')->group(function (): void {
+    Route::post('/auth/google', [AuthMeController::class, 'loginWithGoogle']);
+    Route::post('/auth/logout', [AuthMeController::class, 'logout']);
     Route::get('/auth/me', [AuthMeController::class, 'show']);
 
     Route::prefix('admin')->middleware(AdminOnlyMiddleware::class)->group(function (): void {

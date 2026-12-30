@@ -65,4 +65,12 @@ return [
         'debug_api_key' => trim((string) env('ADMIN_DEBUG_API_KEY', '')),
     ],
 
+    'auth' => [
+        'jwt_secret' => trim((string) env('APP_AUTH_JWT_SECRET', '')),
+        'cookie_name' => trim((string) env('APP_AUTH_COOKIE_NAME', 'tw_session')),
+        'cookie_domain' => trim((string) env('APP_AUTH_COOKIE_DOMAIN', '')),
+        'ttl_days' => max(1, (int) env('APP_AUTH_TTL_DAYS', 14)),
+        'max_lifetime_days' => max(1, (int) env('APP_AUTH_MAX_LIFETIME_DAYS', 30)),
+    ],
+
 ];

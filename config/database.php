@@ -154,23 +154,28 @@ return [
 
         $useSentinel = $sentinelHosts !== [] && env('REDIS_CLIENT', 'predis') === 'predis';
 
-        $buildConnection = static function (string $dbEnv, string $defaultDb) use ($useSentinel, $sentinelHosts): array {
+        $buildConnection = static function (string $dbEnv, string $defaultDb, ?string $prefixOverride = null) use ($useSentinel, $sentinelHosts): array {
             if ($useSentinel) {
                 $parameters = ['database' => (int) env($dbEnv, $defaultDb)];
                 if (env('REDIS_PASSWORD')) {
                     $parameters['password'] = env('REDIS_PASSWORD');
                 }
 
+                $opts = [
+                    'replication' => 'sentinel',
+                    'service' => env('REDIS_MASTER_NAME', 'mymaster'),
+                    'parameters' => $parameters,
+                ];
+                if ($prefixOverride !== null) {
+                    $opts['prefix'] = $prefixOverride;
+                }
+
                 return array_merge($sentinelHosts, [
-                    'options' => [
-                        'replication' => 'sentinel',
-                        'service' => env('REDIS_MASTER_NAME', 'mymaster'),
-                        'parameters' => $parameters,
-                    ],
+                    'options' => $opts,
                 ]);
             }
 
-            return [
+            $conn = [
                 'url' => env('REDIS_URL'),
                 'host' => env('REDIS_HOST', '127.0.0.1'),
                 'username' => env('REDIS_USERNAME'),
@@ -182,6 +187,11 @@ return [
                 'backoff_base' => env('REDIS_BACKOFF_BASE', 100),
                 'backoff_cap' => env('REDIS_BACKOFF_CAP', 1000),
             ];
+            if ($prefixOverride !== null) {
+                $conn['options'] = ['prefix' => $prefixOverride];
+            }
+
+            return $conn;
         };
 
         $topOptions = [
@@ -200,6 +210,8 @@ return [
 
             'default' => $buildConnection('REDIS_DB', '0'),
             'cache' => $buildConnection('REDIS_CACHE_DB', '1'),
+            // Unprefixed DB 1 connection shared with go-chat for instant JWT revocation (`auth:revoked:{jti}`).
+            'auth' => $buildConnection('REDIS_CACHE_DB', '1', ''),
         ];
     })(),
 
