@@ -29,6 +29,9 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/inspector/npcs', [AdminInspectorController::class, 'npcs']);
         Route::get('/inspector/npcs/{npcId}', [AdminInspectorController::class, 'showNpc'])
             ->where('npcId', '[A-Za-z0-9_-]{1,64}');
+        Route::get('/inspector/characters', [AdminInspectorController::class, 'characters']);
+        Route::get('/inspector/characters/{characterId}', [AdminInspectorController::class, 'showCharacter'])
+            ->where('characterId', '[A-Za-z0-9_-]{1,64}');
         Route::get('/inspector/items/{inventoryId}', [AdminInspectorController::class, 'showItem'])
             ->where('inventoryId', '[A-Za-z0-9_-]{1,64}');
     });
