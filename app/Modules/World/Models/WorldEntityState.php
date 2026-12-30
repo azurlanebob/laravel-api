@@ -16,6 +16,11 @@ final class WorldEntityState extends Model
     public const string ENTITY_NPC = 'npc';
     public const string ENTITY_NPC_IDENTITY = 'npc_identity';
     public const string ENTITY_NPC_APPEARANCE = 'npc_appearance';
+    public const string ENTITY_NPC_RELATION = 'npc_relation';
+    public const string ENTITY_ACTOR_TRAINING = 'actor_training';
+    public const string ENTITY_ACTOR_EXTERNAL_BONUS = 'actor_external_bonus';
+    public const string ENTITY_ACTOR_APPEARANCE_STATE = 'actor_appearance_state';
+    public const string ENTITY_MOUNT_COOLDOWN = 'mount_cooldown';
     public const string ENTITY_FACTION = 'faction';
 
     protected $table = 'world_entity_states';

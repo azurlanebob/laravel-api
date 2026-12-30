@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Modules\AdminInspector\Http\Controllers\AdminInspectorController;
+use App\Modules\AdminInspector\Http\Controllers\AuthMeController;
+use App\Modules\AdminInspector\Http\Middleware\AdminOnlyMiddleware;
 use App\Modules\ChatHotPath\Http\Controllers\ActorAvatarController;
 use App\Modules\ChatHotPath\Http\Controllers\HealthController;
 use App\Modules\ChatHotPath\Http\Controllers\MessageController;
@@ -20,6 +23,16 @@ use Illuminate\Support\Facades\Route;
 Route::get('/healthz', HealthController::class);
 
 Route::prefix('v1')->group(function (): void {
+    Route::get('/auth/me', [AuthMeController::class, 'show']);
+
+    Route::prefix('admin')->middleware(AdminOnlyMiddleware::class)->group(function (): void {
+        Route::get('/inspector/npcs', [AdminInspectorController::class, 'npcs']);
+        Route::get('/inspector/npcs/{npcId}', [AdminInspectorController::class, 'showNpc'])
+            ->where('npcId', '[A-Za-z0-9_-]{1,64}');
+        Route::get('/inspector/items/{inventoryId}', [AdminInspectorController::class, 'showItem'])
+            ->where('inventoryId', '[A-Za-z0-9_-]{1,64}');
+    });
+
     Route::get('/worlds', [WorldController::class, 'index']);
     Route::get('/worlds/{worldId}', [WorldController::class, 'show'])
         ->where('worldId', '[A-Za-z0-9_-]+');
