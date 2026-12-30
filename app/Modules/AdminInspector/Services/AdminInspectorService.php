@@ -32,6 +32,12 @@ final class AdminInspectorService
 {
     private const int DEFAULT_ERRAND_TIMEOUT_MINUTES = 180;
 
+    /** @var array<string, bool> */
+    private static array $tableExistsCache = [];
+
+    /** @var array<string, bool> */
+    private static array $columnExistsCache = [];
+
     /**
      * @param  array{
      *     world_id?: string,
@@ -57,7 +63,7 @@ final class AdminInspectorService
         $anchorTs = $anchor['as_of_star_timestamp'];
         $evalTs = $this->resolveEvalTimestamp($anchorTs, $characters);
 
-        if (! Schema::hasTable('npcs')) {
+        if (! $this->hasTableCached('npcs')) {
             return [
                 'meta' => [
                     'world_id' => $worldId,
@@ -78,9 +84,14 @@ final class AdminInspectorService
             ->all();
 
         $npcIds = array_map(static fn (object $r): string => (string) $r->id, $npcRows);
-        $statesByNpc = $this->loadEntityStatesGrouped($worldId, WorldEntityState::ENTITY_NPC, $npcIds);
-        $identityStatesByNpc = $this->loadEntityStatesGrouped($worldId, WorldEntityState::ENTITY_NPC_IDENTITY, $npcIds);
-        $appearanceStatesByNpc = $this->loadEntityStatesGrouped($worldId, WorldEntityState::ENTITY_NPC_APPEARANCE, $npcIds);
+        $multiStates = $this->loadEntityStatesGroupedByTypes($worldId, [
+            WorldEntityState::ENTITY_NPC,
+            WorldEntityState::ENTITY_NPC_IDENTITY,
+            WorldEntityState::ENTITY_NPC_APPEARANCE,
+        ], $npcIds);
+        $statesByNpc = $multiStates[WorldEntityState::ENTITY_NPC] ?? [];
+        $identityStatesByNpc = $multiStates[WorldEntityState::ENTITY_NPC_IDENTITY] ?? [];
+        $appearanceStatesByNpc = $multiStates[WorldEntityState::ENTITY_NPC_APPEARANCE] ?? [];
         $avatarsByNpc = $this->loadAvatarsGrouped($worldId, $npcIds);
         $locationsById = $this->loadLocationNameMap($worldId);
 
@@ -229,7 +240,7 @@ final class AdminInspectorService
      */
     public function inspectNpc(string $npcId, array $options = []): ?array
     {
-        if (! Schema::hasTable('npcs')) {
+        if (! $this->hasTableCached('npcs')) {
             return null;
         }
 
@@ -263,15 +274,34 @@ final class AdminInspectorService
         );
         $anchorTs = $anchor['as_of_star_timestamp'];
 
-        // Load all append-only timeline states for this NPC
-        $npcStates = $this->loadEntityStates($worldId, WorldEntityState::ENTITY_NPC, $npcId);
-        $identityStates = $this->loadEntityStates($worldId, WorldEntityState::ENTITY_NPC_IDENTITY, $npcId);
-        $appearanceStates = $this->loadEntityStates($worldId, WorldEntityState::ENTITY_NPC_APPEARANCE, $npcId);
-        $trainingStates = $this->loadEntityStates($worldId, WorldEntityState::ENTITY_ACTOR_TRAINING, $npcId);
-        $externalBonusStates = $this->loadEntityStates($worldId, WorldEntityState::ENTITY_ACTOR_EXTERNAL_BONUS, $npcId);
-        $mutableAppearanceStates = $this->loadEntityStates($worldId, WorldEntityState::ENTITY_ACTOR_APPEARANCE_STATE, $npcId);
-        $cooldownStates = $this->loadEntityStates($worldId, WorldEntityState::ENTITY_MOUNT_COOLDOWN, $npcId);
-        $npcRelationStates = $this->loadNpcRelationStates($worldId, $npcId);
+        // Load all append-only timeline states for this NPC in 2 consolidated queries
+        $entityTypes = [
+            WorldEntityState::ENTITY_NPC,
+            WorldEntityState::ENTITY_NPC_IDENTITY,
+            WorldEntityState::ENTITY_NPC_APPEARANCE,
+            WorldEntityState::ENTITY_ACTOR_TRAINING,
+            WorldEntityState::ENTITY_ACTOR_EXTERNAL_BONUS,
+            WorldEntityState::ENTITY_ACTOR_APPEARANCE_STATE,
+            WorldEntityState::ENTITY_MOUNT_COOLDOWN,
+        ];
+        $groupedEntityStates = $this->loadEntityStatesForEntityByTypes($worldId, $entityTypes, $npcId);
+        $npcStates = $groupedEntityStates[WorldEntityState::ENTITY_NPC] ?? [];
+        $identityStates = $groupedEntityStates[WorldEntityState::ENTITY_NPC_IDENTITY] ?? [];
+        $appearanceStates = $groupedEntityStates[WorldEntityState::ENTITY_NPC_APPEARANCE] ?? [];
+        $trainingStates = $groupedEntityStates[WorldEntityState::ENTITY_ACTOR_TRAINING] ?? [];
+        $externalBonusStates = $groupedEntityStates[WorldEntityState::ENTITY_ACTOR_EXTERNAL_BONUS] ?? [];
+        $mutableAppearanceStates = $groupedEntityStates[WorldEntityState::ENTITY_ACTOR_APPEARANCE_STATE] ?? [];
+        $cooldownStates = $groupedEntityStates[WorldEntityState::ENTITY_MOUNT_COOLDOWN] ?? [];
+
+        $sharedStates = $this->loadAllStatesByTypes($worldId, [
+            WorldEntityState::ENTITY_NPC_RELATION,
+            WorldEntityState::ENTITY_ITEM,
+        ]);
+        $npcRelationStates = array_values(array_filter(
+            $sharedStates[WorldEntityState::ENTITY_NPC_RELATION] ?? [],
+            static fn (array $st): bool => trim((string) ($st['state_payload']['npc_id'] ?? '')) === $npcId,
+        ));
+        $allItemStates = $sharedStates[WorldEntityState::ENTITY_ITEM] ?? [];
         $avatars = $this->loadAvatars($worldId, $npcId);
 
         $evalTs = $this->resolveEvalTimestamp($anchorTs, $characters, array_merge(
@@ -359,6 +389,7 @@ final class AdminInspectorService
             $worldId,
             $npcId,
             $npcStates,
+            $allItemStates,
             $charNameMap,
             $npcNameMap,
             $locationsById,
@@ -484,7 +515,7 @@ final class AdminInspectorService
      */
     public function inspectItem(string $inventoryId, array $options = []): ?array
     {
-        if (! Schema::hasTable('inventories')) {
+        if (! $this->hasTableCached('inventories')) {
             return null;
         }
 
@@ -503,7 +534,7 @@ final class AdminInspectorService
             : null;
         $sortBy = trim((string) ($options['sort_by'] ?? 'star_time')) === 'created_at' ? 'created_at' : 'star_time';
 
-        $template = ($item->template_id !== null && Schema::hasTable('item_templates'))
+        $template = ($item->template_id !== null && $this->hasTableCached('item_templates'))
             ? ItemTemplate::query()->where('id', $item->template_id)->first()
             : null;
 
@@ -1222,8 +1253,8 @@ final class AdminInspectorService
         $charRels = [];
         $npcRelsByTarget = [];
 
-        if (Schema::hasTable('npc_player_relationships')) {
-            $hasTargetType = Schema::hasColumn('npc_player_relationships', 'target_type');
+        if ($this->hasTableCached('npc_player_relationships')) {
+            $hasTargetType = $this->hasColumnCached('npc_player_relationships', 'target_type');
             $rows = NpcPlayerRelationship::query()
                 ->where('world_id', $worldId)
                 ->where('npc_id', $npcId)
@@ -1343,7 +1374,7 @@ final class AdminInspectorService
         ?int $anchorTs,
         string $sortBy,
     ): array {
-        if (! Schema::hasTable('npc_character_knowledge')) {
+        if (! $this->hasTableCached('npc_character_knowledge')) {
             return [];
         }
 
@@ -1390,40 +1421,69 @@ final class AdminInspectorService
         $dialogues = [];
         $charactersInteracted = [];
 
-        if (Schema::hasTable('chat_messages')) {
+        if ($this->hasTableCached('chat_messages')) {
             $msgIdsFromParticipants = [];
-            if (Schema::hasTable('story_participants')) {
+            if ($this->hasTableCached('story_participants')) {
                 $msgIdsFromParticipants = DB::table('story_participants')
                     ->where('world_id', $worldId)
                     ->where('entity_type', 'npc')
                     ->where('entity_id', $npcId)
+                    ->orderByDesc('star_timestamp')
+                    ->limit(250)
                     ->pluck('message_id')
                     ->all();
             }
 
-            $q = DB::table('chat_messages')
-                ->where(function ($sub) use ($npcId, $msgIdsFromParticipants): void {
-                    $sub->where(function ($s) use ($npcId): void {
-                        $s->where('sender_type', 'npc')->where('sender_id', $npcId);
-                    });
-                    if ($msgIdsFromParticipants !== []) {
-                        $sub->orWhereIn('id', $msgIdsFromParticipants);
-                    }
-                });
+            $hasWorldCol = $this->hasColumnCached('chat_messages', 'world_id');
 
-            if (Schema::hasColumn('chat_messages', 'world_id')) {
-                $q->where(function ($sub) use ($worldId): void {
+            $directQuery = DB::table('chat_messages')
+                ->where('sender_type', 'npc')
+                ->where('sender_id', $npcId);
+            if ($hasWorldCol) {
+                $directQuery->where(function ($sub) use ($worldId): void {
                     $sub->where('world_id', $worldId)->orWhereNull('world_id');
                 });
             }
-
             if ($sortBy === 'created_at') {
-                $q->orderBy('created_at')->orderBy('id');
+                $directQuery->orderBy('created_at')->orderBy('id');
             } else {
-                $q->orderBy('star_timestamp')->orderBy('id');
+                $directQuery->orderBy('star_timestamp')->orderBy('id');
+            }
+            $rowsById = [];
+            foreach ($directQuery->limit(250)->get() as $r) {
+                $rowsById[(string) $r->id] = $r;
             }
 
-            $rows = $q->limit(250)->get();
+            $missingIds = array_values(array_filter(
+                $msgIdsFromParticipants,
+                static fn ($mid): bool => ! isset($rowsById[(string) $mid]),
+            ));
+            if ($missingIds !== []) {
+                $pQuery = DB::table('chat_messages')->whereIn('id', array_slice($missingIds, 0, 250));
+                if ($hasWorldCol) {
+                    $pQuery->where(function ($sub) use ($worldId): void {
+                        $sub->where('world_id', $worldId)->orWhereNull('world_id');
+                    });
+                }
+                foreach ($pQuery->get() as $r) {
+                    $rowsById[(string) $r->id] = $r;
+                }
+            }
+
+            $rows = array_values($rowsById);
+            usort($rows, function (object $a, object $b) use ($sortBy): int {
+                if ($sortBy === 'created_at') {
+                    $cmp = strcmp((string) ($a->created_at ?? ''), (string) ($b->created_at ?? ''));
+                    if ($cmp !== 0) {
+                        return $cmp;
+                    }
+                }
+                $tsCmp = ((int) ($a->star_timestamp ?? 0)) <=> ((int) ($b->star_timestamp ?? 0));
+
+                return $tsCmp !== 0 ? $tsCmp : strcmp((string) $a->id, (string) $b->id);
+            });
+            $rows = array_slice($rows, 0, 250);
+
             foreach ($rows as $r) {
                 $cid = trim((string) ($r->character_id ?? ''));
                 if ($cid !== '' && ! isset($charactersInteracted[$cid])) {
@@ -1468,7 +1528,7 @@ final class AdminInspectorService
         }
 
         $memories = [];
-        if (Schema::hasTable('npc_memory_summaries')) {
+        if ($this->hasTableCached('npc_memory_summaries')) {
             $mQuery = NpcMemorySummary::query()
                 ->where('world_id', $worldId)
                 ->where('npc_id', $npcId);
@@ -1501,6 +1561,7 @@ final class AdminInspectorService
 
     /**
      * @param  list<array<string, mixed>>  $npcStates
+     * @param  list<array<string, mixed>>  $allItemStates
      * @param  array<string, string>  $charNameMap
      * @param  array<string, string>  $npcNameMap
      * @param  array<string, string>  $locationsById
@@ -1510,6 +1571,7 @@ final class AdminInspectorService
         string $worldId,
         string $npcId,
         array $npcStates,
+        array $allItemStates,
         array $charNameMap,
         array $npcNameMap,
         array $locationsById,
@@ -1517,8 +1579,8 @@ final class AdminInspectorService
         string $sortBy,
     ): array {
         $wallets = [];
-        if (Schema::hasTable('wallets')) {
-            $currencies = Schema::hasTable('currencies')
+        if ($this->hasTableCached('wallets')) {
+            $currencies = $this->hasTableCached('currencies')
                 ? Currency::query()->where('world_id', $worldId)->get()->keyBy('id')
                 : collect();
             $walletRows = Wallet::query()
@@ -1534,10 +1596,11 @@ final class AdminInspectorService
 
         $currentInventories = [];
         $heldIds = [];
-        if (Schema::hasTable('inventories')) {
-            $templates = Schema::hasTable('item_templates')
-                ? ItemTemplate::query()->where('world_id', $worldId)->get()->keyBy('id')
-                : collect();
+        $templates = $this->hasTableCached('item_templates')
+            ? ItemTemplate::query()->where('world_id', $worldId)->get()->keyBy('id')
+            : collect();
+
+        if ($this->hasTableCached('inventories')) {
             $invRows = InventoryItem::query()
                 ->where('world_id', $worldId)
                 ->where('owner_type', InventoryItem::OWNER_NPC)
@@ -1569,11 +1632,10 @@ final class AdminInspectorService
             }
         }
 
-        // Historical Item Provenance: scan all world_entity_states(entity_type='item') touching this NPC
+        // Historical Item Provenance: scan preloaded world_entity_states(entity_type='item') touching this NPC
         $itemEvents = [];
         $historicalGrouped = [];
-        if (Schema::hasTable('world_entity_states')) {
-            $allItemStates = $this->loadAllStatesOfType($worldId, WorldEntityState::ENTITY_ITEM);
+        if ($allItemStates !== []) {
             $touchedItemIds = $heldIds;
 
             foreach ($allItemStates as $st) {
@@ -1584,12 +1646,8 @@ final class AdminInspectorService
             }
 
             if ($touchedItemIds !== []) {
-                $invById = Schema::hasTable('inventories')
+                $invById = $this->hasTableCached('inventories')
                     ? InventoryItem::query()->whereIn('id', array_keys($touchedItemIds))->get()->keyBy('id')
-                    : collect();
-                $tplIds = $invById->pluck('template_id')->filter()->unique()->values()->all();
-                $tplById = ($tplIds !== [] && Schema::hasTable('item_templates'))
-                    ? ItemTemplate::query()->whereIn('id', $tplIds)->get()->keyBy('id')
                     : collect();
 
                 foreach ($allItemStates as $st) {
@@ -1601,7 +1659,7 @@ final class AdminInspectorService
                     $isFuture = $anchorTs !== null && $effTs > $anchorTs;
                     $payload = $st['state_payload'];
                     $inv = $invById->get($invId);
-                    $tpl = ($inv instanceof InventoryItem && $inv->template_id !== null) ? $tplById->get($inv->template_id) : null;
+                    $tpl = ($inv instanceof InventoryItem && $inv->template_id !== null) ? $templates->get($inv->template_id) : null;
                     $itemName = ($tpl instanceof ItemTemplate ? $tpl->canonical_name : null)
                         ?: ($inv instanceof InventoryItem ? ($inv->custom_name ?: $inv->original_name) : null)
                         ?: (string) ($payload['item_name'] ?? $invId);
@@ -2075,11 +2133,22 @@ final class AdminInspectorService
      */
     private function loadWorldCharacters(string $worldId): array
     {
-        if (! Schema::hasTable('player_characters')) {
+        if (! $this->hasTableCached('player_characters')) {
             return [];
         }
 
-        $rows = PlayerCharacter::query()
+        $rows = DB::table('player_characters')
+            ->select([
+                'id',
+                'name',
+                'user_sub',
+                'starting_location',
+                'current_star_time',
+                'current_star_timestamp',
+                'pos_x',
+                'pos_y',
+                'pos_z',
+            ])
             ->where('world_id', $worldId)
             ->orderByDesc('updated_at')
             ->get();
@@ -2087,8 +2156,11 @@ final class AdminInspectorService
         $out = [];
         foreach ($rows as $c) {
             $ts = (int) ($c->current_star_timestamp ?: 0);
-            if ($ts === 0 && is_array($c->current_star_time)) {
-                $ts = StarCalendar::toTimestamp(StarCalendar::normalize($c->current_star_time));
+            if ($ts === 0) {
+                $starArr = $this->decodeJson($c->current_star_time ?? null, []);
+                if ($starArr !== []) {
+                    $ts = StarCalendar::toTimestamp(StarCalendar::normalize($starArr));
+                }
             }
             $out[] = [
                 'id' => (string) $c->id,
@@ -2112,7 +2184,7 @@ final class AdminInspectorService
      */
     private function loadAvailableWorlds(): array
     {
-        if (! Schema::hasTable('worlds')) {
+        if (! $this->hasTableCached('worlds')) {
             return [['id' => World::DEFAULT_WORLD_ID, 'name' => 'Taleweaving']];
         }
 
@@ -2129,7 +2201,7 @@ final class AdminInspectorService
      */
     private function loadNpcNameMap(string $worldId): array
     {
-        if (! Schema::hasTable('npcs')) {
+        if (! $this->hasTableCached('npcs')) {
             return [];
         }
 
@@ -2145,7 +2217,7 @@ final class AdminInspectorService
      */
     private function loadLocationNameMap(string $worldId): array
     {
-        if (! Schema::hasTable('locations')) {
+        if (! $this->hasTableCached('locations')) {
             return [];
         }
 
@@ -2161,7 +2233,7 @@ final class AdminInspectorService
      */
     private function loadEntityStates(string $worldId, string $entityType, string $entityId): array
     {
-        if (! Schema::hasTable('world_entity_states')) {
+        if (! $this->hasTableCached('world_entity_states')) {
             return [];
         }
 
@@ -2177,60 +2249,81 @@ final class AdminInspectorService
     }
 
     /**
-     * @param  list<string>  $entityIds
+     * @param  list<string>  $entityTypes
      * @return array<string, list<array<string, mixed>>>
      */
-    private function loadEntityStatesGrouped(string $worldId, string $entityType, array $entityIds): array
+    private function loadEntityStatesForEntityByTypes(string $worldId, array $entityTypes, string $entityId): array
     {
-        if ($entityIds === [] || ! Schema::hasTable('world_entity_states')) {
+        if ($entityTypes === [] || ! $this->hasTableCached('world_entity_states')) {
             return [];
         }
 
         $grouped = [];
         $rows = WorldEntityState::query()
             ->where('world_id', $worldId)
-            ->where('entity_type', $entityType)
-            ->whereIn('entity_id', $entityIds)
+            ->whereIn('entity_type', $entityTypes)
+            ->where('entity_id', $entityId)
             ->orderBy('effective_star_timestamp')
             ->orderBy('id')
             ->get();
 
         foreach ($rows as $st) {
-            $grouped[(string) $st->entity_id][] = $this->serializeState($st);
+            $grouped[(string) $st->entity_type][] = $this->serializeState($st);
         }
 
         return $grouped;
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * @param  list<string>  $entityTypes
+     * @param  list<string>  $entityIds
+     * @return array<string, array<string, list<array<string, mixed>>>>
      */
-    private function loadAllStatesOfType(string $worldId, string $entityType): array
+    private function loadEntityStatesGroupedByTypes(string $worldId, array $entityTypes, array $entityIds): array
     {
-        if (! Schema::hasTable('world_entity_states')) {
+        if ($entityTypes === [] || $entityIds === [] || ! $this->hasTableCached('world_entity_states')) {
             return [];
         }
 
-        return WorldEntityState::query()
+        $grouped = [];
+        $rows = WorldEntityState::query()
             ->where('world_id', $worldId)
-            ->where('entity_type', $entityType)
+            ->whereIn('entity_type', $entityTypes)
+            ->whereIn('entity_id', $entityIds)
             ->orderBy('effective_star_timestamp')
             ->orderBy('id')
-            ->get()
-            ->map(fn (WorldEntityState $st): array => $this->serializeState($st))
-            ->all();
+            ->get();
+
+        foreach ($rows as $st) {
+            $grouped[(string) $st->entity_type][(string) $st->entity_id][] = $this->serializeState($st);
+        }
+
+        return $grouped;
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * @param  list<string>  $entityTypes
+     * @return array<string, list<array<string, mixed>>>
      */
-    private function loadNpcRelationStates(string $worldId, string $npcId): array
+    private function loadAllStatesByTypes(string $worldId, array $entityTypes): array
     {
-        $all = $this->loadAllStatesOfType($worldId, WorldEntityState::ENTITY_NPC_RELATION);
+        if ($entityTypes === [] || ! $this->hasTableCached('world_entity_states')) {
+            return [];
+        }
 
-        return array_values(array_filter($all, static function (array $st) use ($npcId): bool {
-            return trim((string) ($st['state_payload']['npc_id'] ?? '')) === $npcId;
-        }));
+        $grouped = [];
+        $rows = WorldEntityState::query()
+            ->where('world_id', $worldId)
+            ->whereIn('entity_type', $entityTypes)
+            ->orderBy('effective_star_timestamp')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($rows as $st) {
+            $grouped[(string) $st->entity_type][] = $this->serializeState($st);
+        }
+
+        return $grouped;
     }
 
     /**
@@ -2261,7 +2354,7 @@ final class AdminInspectorService
      */
     private function loadAvatars(string $worldId, string $npcId): array
     {
-        if (! Schema::hasTable('actor_avatars')) {
+        if (! $this->hasTableCached('actor_avatars')) {
             return [];
         }
 
@@ -2281,7 +2374,7 @@ final class AdminInspectorService
      */
     private function loadAvatarsGrouped(string $worldId, array $npcIds): array
     {
-        if ($npcIds === [] || ! Schema::hasTable('actor_avatars')) {
+        if ($npcIds === [] || ! $this->hasTableCached('actor_avatars')) {
             return [];
         }
 
@@ -2482,7 +2575,7 @@ final class AdminInspectorService
      */
     private function countByNpc(string $table, string $worldId, array $npcIds): array
     {
-        if ($npcIds === [] || ! Schema::hasTable($table)) {
+        if ($npcIds === [] || ! $this->hasTableCached($table)) {
             return [];
         }
 
@@ -2502,7 +2595,7 @@ final class AdminInspectorService
      */
     private function countOwnerRows(string $table, string $worldId, string $ownerType, array $ownerIds): array
     {
-        if ($ownerIds === [] || ! Schema::hasTable($table)) {
+        if ($ownerIds === [] || ! $this->hasTableCached($table)) {
             return [];
         }
 
@@ -2523,7 +2616,7 @@ final class AdminInspectorService
      */
     private function countNpcMessages(array $npcIds): array
     {
-        if ($npcIds === [] || ! Schema::hasTable('chat_messages')) {
+        if ($npcIds === [] || ! $this->hasTableCached('chat_messages')) {
             return [];
         }
 
@@ -2535,6 +2628,36 @@ final class AdminInspectorService
             ->pluck('cnt', 'sender_id')
             ->mapWithKeys(static fn ($c, $id): array => [(string) $id => (int) $c])
             ->all();
+    }
+
+    private function hasTableCached(string $table): bool
+    {
+        if (app()->runningUnitTests()) {
+            return Schema::hasTable($table);
+        }
+
+        $conn = DB::getDefaultConnection();
+        $key = $conn.':'.$table;
+        if (! array_key_exists($key, self::$tableExistsCache)) {
+            self::$tableExistsCache[$key] = Schema::hasTable($table);
+        }
+
+        return self::$tableExistsCache[$key];
+    }
+
+    private function hasColumnCached(string $table, string $column): bool
+    {
+        if (app()->runningUnitTests()) {
+            return Schema::hasColumn($table, $column);
+        }
+
+        $conn = DB::getDefaultConnection();
+        $key = $conn.':'.$table.'.'.$column;
+        if (! array_key_exists($key, self::$columnExistsCache)) {
+            self::$columnExistsCache[$key] = Schema::hasColumn($table, $column);
+        }
+
+        return self::$columnExistsCache[$key];
     }
 
     /**
