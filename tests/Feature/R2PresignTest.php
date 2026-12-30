@@ -8,6 +8,15 @@ use Tests\TestCase;
 
 final class R2PresignTest extends TestCase
 {
+    public function test_presign_requires_authentication(): void
+    {
+        $this->postJson('/v1/uploads/presign', [
+            'folder' => 'npcs',
+            'content_type' => 'image/jpeg',
+            'filename' => 'mage.jpg',
+        ])->assertStatus(401);
+    }
+
     public function test_presign_generates_sigv4_r2_upload_url_and_cdn_public_url(): void
     {
         config()->set('services.r2', [
@@ -18,11 +27,12 @@ final class R2PresignTest extends TestCase
             'public_url' => 'https://cdn.azurlane.uk',
         ]);
 
-        $response = $this->postJson('/v1/uploads/presign', [
-            'folder' => 'npcs',
-            'content_type' => 'image/jpeg',
-            'filename' => 'mage.jpg',
-        ]);
+        $response = $this->withHeaders(['X-User-Sub' => 'presign-user-1'])
+            ->postJson('/v1/uploads/presign', [
+                'folder' => 'npcs',
+                'content_type' => 'image/jpeg',
+                'filename' => 'mage.jpg',
+            ]);
 
         $response
             ->assertOk()
@@ -51,12 +61,14 @@ final class R2PresignTest extends TestCase
 
     public function test_presign_rejects_disallowed_mime_type_and_folder(): void
     {
-        $this->postJson('/v1/uploads/presign', [
+        $headers = ['X-User-Sub' => 'presign-user-1'];
+
+        $this->withHeaders($headers)->postJson('/v1/uploads/presign', [
             'folder' => 'npcs',
             'content_type' => 'application/x-executable',
         ])->assertStatus(422);
 
-        $this->postJson('/v1/uploads/presign', [
+        $this->withHeaders($headers)->postJson('/v1/uploads/presign', [
             'folder' => '../etc',
             'content_type' => 'image/png',
         ])->assertStatus(422);

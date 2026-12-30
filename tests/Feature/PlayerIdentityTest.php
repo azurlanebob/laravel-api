@@ -8,6 +8,7 @@ use App\Modules\PlayerIdentity\Models\NpcCharacterKnowledge;
 use App\Modules\PlayerIdentity\Models\PlayerCharacter;
 use App\Modules\PlayerIdentity\Services\PlayerCharacterService;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
+use App\Support\Auth\AppSessionTokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -18,14 +19,16 @@ final class PlayerIdentityTest extends TestCase
 
     private function makeBearerJwt(string $sub, string $name): string
     {
-        $header = rtrim(strtr(base64_encode('{"alg":"RS256","typ":"JWT"}'), '+/', '-_'), '=');
-        $payload = rtrim(strtr(base64_encode((string) json_encode([
+        config()->set('services.auth.jwt_secret', 'player-identity-test-jwt-secret-32b');
+        /** @var AppSessionTokenService $svc */
+        $svc = app(AppSessionTokenService::class);
+        $issued = $svc->issue([
             'sub' => $sub,
             'name' => $name,
-            'exp' => time() + 3600,
-        ])), '+/', '-_'), '=');
+            'email' => "{$sub}@example.com",
+        ]);
 
-        return "{$header}.{$payload}.sig";
+        return $issued['token'];
     }
 
     public function test_requires_authenticated_user_context(): void
