@@ -74,7 +74,19 @@ Route::prefix('v1')->group(function (): void {
         ->where('npcId', '[A-Za-z0-9_-]+');
 
     Route::get('/storybooks', [StorybookController::class, 'index']);
+    Route::post('/storybooks/sync', [StorybookController::class, 'syncShelf']);
+    Route::delete('/storybooks/bookmarks/{bookmarkId}', [StorybookController::class, 'destroyBookmark'])
+        ->where('bookmarkId', '[A-Za-z0-9_-]{1,32}');
     Route::get('/storybooks/{entityType}/{entityId}', [StorybookController::class, 'show'])
+        ->whereIn('entityType', ['character', 'npc'])
+        ->where('entityId', '[A-Za-z0-9_-]{1,64}');
+    Route::put('/storybooks/{entityType}/{entityId}/favorite', [StorybookController::class, 'updateFavorite'])
+        ->whereIn('entityType', ['character', 'npc'])
+        ->where('entityId', '[A-Za-z0-9_-]{1,64}');
+    Route::put('/storybooks/{entityType}/{entityId}/progress', [StorybookController::class, 'updateProgress'])
+        ->whereIn('entityType', ['character', 'npc'])
+        ->where('entityId', '[A-Za-z0-9_-]{1,64}');
+    Route::post('/storybooks/{entityType}/{entityId}/bookmarks', [StorybookController::class, 'storeBookmark'])
         ->whereIn('entityType', ['character', 'npc'])
         ->where('entityId', '[A-Za-z0-9_-]{1,64}');
     Route::patch('/storybooks/chapters/{chapterId}', [StorybookController::class, 'renameChapter'])

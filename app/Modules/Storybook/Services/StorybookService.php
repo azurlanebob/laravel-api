@@ -13,10 +13,13 @@ use App\Modules\PlayerIdentity\Models\PlayerCharacter;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
 use App\Modules\PlayerIdentity\Support\UserContext;
 use App\Modules\Storybook\Models\Chapter;
+use App\Modules\Storybook\Models\StorybookBookmark;
+use App\Modules\Storybook\Models\StorybookReadingState;
 use App\Modules\World\Models\World;
 use App\Modules\World\Models\WorldEntityState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 final class StorybookService
 {
@@ -146,6 +149,10 @@ final class StorybookService
             }
         }
 
+        if ($viewer !== null) {
+            $items = $this->attachShelfStateAndSort($cleanWorldId, $viewer->sub, $items);
+        }
+
         return $items;
     }
 
@@ -214,12 +221,21 @@ final class StorybookService
             $safeLimit,
         );
 
+        $readingState = null;
+        $bookmarks = [];
+        if ($viewer !== null) {
+            $readingState = $this->loadSingleReadingState($viewer->sub, $cleanWorldId, $entityType, $entityId);
+            $bookmarks = $this->loadEntityBookmarks($viewer->sub, $cleanWorldId, $entityType, $entityId);
+        }
+
         return [
             'data' => [
                 'profile' => $profile,
                 'chapters' => $chapters,
                 'entries' => $entriesPage['entries'],
                 'milestones' => $milestones,
+                'reading_state' => $readingState,
+                'bookmarks' => $bookmarks,
             ],
             'meta' => [
                 'world_id' => $cleanWorldId,
@@ -1338,5 +1354,560 @@ final class StorybookService
         $first = (string) ($avatars[0]['image_url'] ?? '');
 
         return $first !== '' ? $first : null;
+    }
+
+    /**
+     * Update favorite toggle for a character or NPC storybook using Last-Write-Wins.
+     *
+     * @return ?array<string, mixed>
+     */
+    public function upsertFavorite(
+        UserContext $viewer,
+        string $worldId,
+        string $entityType,
+        string $entityId,
+        bool $isFavorited,
+        int $updatedAtMs,
+    ): ?array {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+        if (! $this->storybookEntityExists($cleanWorldId, $entityType, $entityId)) {
+            return null;
+        }
+        $tsMs = $updatedAtMs > 0 ? $updatedAtMs : $this->nowMs();
+
+        return DB::transaction(function () use ($viewer, $cleanWorldId, $entityType, $entityId, $isFavorited, $tsMs): array {
+            $state = $this->findOrNewReadingStateForUpdate($viewer->sub, $cleanWorldId, $entityType, $entityId);
+            if ($tsMs >= (int) $state->favorited_updated_at_ms) {
+                $state->is_favorited = $isFavorited;
+                $state->favorited_updated_at_ms = $tsMs;
+                $state->updated_at = now('UTC');
+                $state->save();
+            }
+
+            return $this->formatReadingState($state);
+        });
+    }
+
+    /**
+     * Update automatic reading progress ribbon using Last-Write-Wins.
+     *
+     * @return ?array<string, mixed>
+     */
+    public function upsertProgress(
+        UserContext $viewer,
+        string $worldId,
+        string $entityType,
+        string $entityId,
+        string $messageId,
+        ?int $starTimestamp,
+        ?string $chapterId,
+        int $updatedAtMs,
+    ): ?array {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+        if (! $this->storybookEntityExists($cleanWorldId, $entityType, $entityId)) {
+            return null;
+        }
+        $tsMs = $updatedAtMs > 0 ? $updatedAtMs : $this->nowMs();
+
+        return DB::transaction(function () use ($viewer, $cleanWorldId, $entityType, $entityId, $messageId, $starTimestamp, $chapterId, $tsMs): array {
+            $state = $this->findOrNewReadingStateForUpdate($viewer->sub, $cleanWorldId, $entityType, $entityId);
+            if ($tsMs >= (int) $state->progress_updated_at_ms) {
+                $state->last_read_message_id = trim($messageId);
+                $state->last_read_star_timestamp = $starTimestamp;
+                $state->last_read_chapter_id = ($chapterId !== null && trim($chapterId) !== '') ? trim($chapterId) : null;
+                $state->progress_updated_at_ms = $tsMs;
+                $state->updated_at = now('UTC');
+                $state->save();
+            }
+
+            return $this->formatReadingState($state);
+        });
+    }
+
+    /**
+     * Create or update a manual bookmark on a storybook passage using Last-Write-Wins.
+     *
+     * @return ?array<string, mixed>
+     */
+    public function upsertBookmark(
+        UserContext $viewer,
+        string $worldId,
+        string $entityType,
+        string $entityId,
+        string $messageId,
+        ?string $chapterId,
+        int $starTimestamp,
+        ?string $note,
+        ?string $excerpt,
+        int $updatedAtMs,
+    ): ?array {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+        if (! $this->storybookEntityExists($cleanWorldId, $entityType, $entityId)) {
+            return null;
+        }
+        $tsMs = $updatedAtMs > 0 ? $updatedAtMs : $this->nowMs();
+
+        return DB::transaction(function () use ($viewer, $cleanWorldId, $entityType, $entityId, $messageId, $chapterId, $starTimestamp, $note, $excerpt, $tsMs): array {
+            $bm = $this->upsertBookmarkRow(
+                $viewer->sub,
+                $cleanWorldId,
+                $entityType,
+                $entityId,
+                trim($messageId),
+                $chapterId,
+                $starTimestamp,
+                $note,
+                $excerpt,
+                false,
+                $tsMs,
+            );
+
+            return $this->formatBookmark($bm);
+        });
+    }
+
+    /**
+     * Soft-delete a manual bookmark (tombstone for LWW cross-device sync).
+     *
+     * @return array{status: int, code?: string, message?: string}
+     */
+    public function deleteBookmark(UserContext $viewer, string $bookmarkId, int $updatedAtMs): array
+    {
+        if (! Schema::hasTable('storybook_bookmarks')) {
+            return ['status' => 404, 'code' => 'BOOKMARK_NOT_FOUND', 'message' => 'Bookmark not found.'];
+        }
+        $tsMs = $updatedAtMs > 0 ? $updatedAtMs : $this->nowMs();
+
+        return DB::transaction(function () use ($viewer, $bookmarkId, $tsMs): array {
+            $bm = StorybookBookmark::query()->where('id', $bookmarkId)->lockForUpdate()->first();
+            if ($bm === null) {
+                return ['status' => 404, 'code' => 'BOOKMARK_NOT_FOUND', 'message' => 'Bookmark not found.'];
+            }
+            if ((string) $bm->user_sub !== $viewer->sub) {
+                return ['status' => 403, 'code' => 'FORBIDDEN', 'message' => 'You do not have permission to delete this bookmark.'];
+            }
+            if ($tsMs >= (int) $bm->client_updated_at_ms) {
+                $bm->is_deleted = true;
+                $bm->client_updated_at_ms = $tsMs;
+                $bm->updated_at = now('UTC');
+                $bm->save();
+            }
+
+            return ['status' => 200];
+        });
+    }
+
+    /**
+     * Merge guest localStorage shelf states & bookmarks into the authenticated user's cloud shelf using Last-Write-Wins.
+     *
+     * @param  list<array<string, mixed>>  $states
+     * @param  list<array<string, mixed>>  $bookmarks
+     * @return array{reading_states: list<array<string, mixed>>, bookmarks: list<array<string, mixed>>}
+     */
+    public function syncShelf(
+        UserContext $viewer,
+        string $worldId,
+        array $states,
+        array $bookmarks,
+    ): array {
+        $cleanWorldId = trim($worldId) !== '' ? trim($worldId) : World::DEFAULT_WORLD_ID;
+        if (! Schema::hasTable('storybook_reading_states') || ! Schema::hasTable('storybook_bookmarks')) {
+            return ['reading_states' => [], 'bookmarks' => []];
+        }
+
+        return DB::transaction(function () use ($viewer, $cleanWorldId, $states, $bookmarks): array {
+            foreach ($states as $rawState) {
+                $entityType = (string) ($rawState['entity_type'] ?? '');
+                $entityId = trim((string) ($rawState['entity_id'] ?? ''));
+                if (! in_array($entityType, ['character', 'npc'], true) || $entityId === '') {
+                    continue;
+                }
+                if (! $this->storybookEntityExists($cleanWorldId, $entityType, $entityId)) {
+                    continue;
+                }
+
+                $state = $this->findOrNewReadingStateForUpdate($viewer->sub, $cleanWorldId, $entityType, $entityId);
+                $dirty = ! $state->exists;
+
+                $favTs = (int) ($rawState['favorited_updated_at'] ?? 0);
+                if (array_key_exists('is_favorited', $rawState) && $favTs > 0 && $favTs >= (int) $state->favorited_updated_at_ms) {
+                    $state->is_favorited = (bool) $rawState['is_favorited'];
+                    $state->favorited_updated_at_ms = $favTs;
+                    $dirty = true;
+                }
+
+                $progTs = (int) ($rawState['progress_updated_at'] ?? 0);
+                $msgId = trim((string) ($rawState['last_read_message_id'] ?? ''));
+                if ($msgId !== '' && $progTs > 0 && $progTs >= (int) $state->progress_updated_at_ms) {
+                    $state->last_read_message_id = $msgId;
+                    $state->last_read_star_timestamp = isset($rawState['last_read_star_timestamp'])
+                        ? (int) $rawState['last_read_star_timestamp']
+                        : null;
+                    $chap = trim((string) ($rawState['last_read_chapter_id'] ?? ''));
+                    $state->last_read_chapter_id = $chap !== '' ? $chap : null;
+                    $state->progress_updated_at_ms = $progTs;
+                    $dirty = true;
+                }
+
+                if ($dirty) {
+                    $state->updated_at = now('UTC');
+                    $state->save();
+                }
+            }
+
+            foreach ($bookmarks as $rawBm) {
+                $entityType = (string) ($rawBm['entity_type'] ?? '');
+                $entityId = trim((string) ($rawBm['entity_id'] ?? ''));
+                $messageId = trim((string) ($rawBm['message_id'] ?? ''));
+                if (! in_array($entityType, ['character', 'npc'], true) || $entityId === '' || $messageId === '') {
+                    continue;
+                }
+                if (! $this->storybookEntityExists($cleanWorldId, $entityType, $entityId)) {
+                    continue;
+                }
+
+                $tsMs = (int) ($rawBm['updated_at'] ?? 0);
+                if ($tsMs <= 0) {
+                    $tsMs = $this->nowMs();
+                }
+
+                $this->upsertBookmarkRow(
+                    $viewer->sub,
+                    $cleanWorldId,
+                    $entityType,
+                    $entityId,
+                    $messageId,
+                    isset($rawBm['chapter_id']) ? (string) $rawBm['chapter_id'] : null,
+                    (int) ($rawBm['star_timestamp'] ?? 0),
+                    isset($rawBm['note']) ? (string) $rawBm['note'] : null,
+                    isset($rawBm['excerpt']) ? (string) $rawBm['excerpt'] : null,
+                    (bool) ($rawBm['is_deleted'] ?? false),
+                    $tsMs,
+                );
+            }
+
+            $allStates = StorybookReadingState::query()
+                ->where('user_sub', $viewer->sub)
+                ->where('world_id', $cleanWorldId)
+                ->get()
+                ->map(fn (StorybookReadingState $st): array => $this->formatReadingState($st))
+                ->values()
+                ->all();
+
+            $allBookmarks = StorybookBookmark::query()
+                ->where('user_sub', $viewer->sub)
+                ->where('world_id', $cleanWorldId)
+                ->where('is_deleted', false)
+                ->orderBy('star_timestamp')
+                ->orderBy('message_id')
+                ->get()
+                ->map(fn (StorybookBookmark $bm): array => $this->formatBookmark($bm))
+                ->values()
+                ->all();
+
+            return [
+                'reading_states' => $allStates,
+                'bookmarks' => $allBookmarks,
+            ];
+        });
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $items
+     * @return list<array<string, mixed>>
+     */
+    private function attachShelfStateAndSort(string $worldId, string $userSub, array $items): array
+    {
+        if ($items === [] || ! Schema::hasTable('storybook_reading_states') || ! Schema::hasTable('storybook_bookmarks')) {
+            return $items;
+        }
+
+        $statesByKey = [];
+        $stateRows = StorybookReadingState::query()
+            ->where('user_sub', $userSub)
+            ->where('world_id', $worldId)
+            ->get();
+        foreach ($stateRows as $st) {
+            $statesByKey["{$st->entity_type}:{$st->entity_id}"] = $st;
+        }
+
+        $bookmarkStatsByKey = [];
+        $bmAgg = DB::table('storybook_bookmarks')
+            ->where('user_sub', $userSub)
+            ->where('world_id', $worldId)
+            ->where('is_deleted', false)
+            ->select([
+                'entity_type',
+                'entity_id',
+                DB::raw('COUNT(*) as cnt'),
+                DB::raw('MAX(client_updated_at_ms) as latest_updated_ms'),
+            ])
+            ->groupBy('entity_type', 'entity_id')
+            ->get();
+        foreach ($bmAgg as $row) {
+            $bookmarkStatsByKey["{$row->entity_type}:{$row->entity_id}"] = [
+                'count' => (int) $row->cnt,
+                'latest_ms' => (int) ($row->latest_updated_ms ?? 0),
+            ];
+        }
+
+        $indexed = [];
+        foreach ($items as $idx => $item) {
+            $key = "{$item['entity_type']}:{$item['entity_id']}";
+            /** @var ?StorybookReadingState $st */
+            $st = $statesByKey[$key] ?? null;
+            $bmStat = $bookmarkStatsByKey[$key] ?? ['count' => 0, 'latest_ms' => 0];
+
+            $isFav = $st !== null && (bool) $st->is_favorited;
+            $favTs = $st !== null ? (int) $st->favorited_updated_at_ms : 0;
+            $lastMsg = $st !== null && $st->last_read_message_id !== null ? (string) $st->last_read_message_id : null;
+            $lastStarTs = $st !== null && $st->last_read_star_timestamp !== null ? (int) $st->last_read_star_timestamp : null;
+            $lastChap = $st !== null && $st->last_read_chapter_id !== null ? (string) $st->last_read_chapter_id : null;
+            $progTs = $st !== null ? (int) $st->progress_updated_at_ms : 0;
+
+            $enriched = array_merge($item, [
+                'is_favorited' => $isFav,
+                'favorited_updated_at' => $favTs,
+                'last_read_message_id' => $lastMsg,
+                'last_read_star_timestamp' => $lastStarTs,
+                'last_read_chapter_id' => $lastChap,
+                'progress_updated_at' => $progTs,
+                'manual_bookmark_count' => $bmStat['count'],
+                'latest_bookmark_updated_at' => $bmStat['latest_ms'],
+            ]);
+
+            $tier = 4;
+            $tierTs = 0;
+            if ($isFav) {
+                $tier = 1;
+                $tierTs = $favTs;
+            } elseif ($bmStat['count'] > 0) {
+                $tier = 2;
+                $tierTs = $bmStat['latest_ms'];
+            } elseif ($lastMsg !== null && $lastMsg !== '') {
+                $tier = 3;
+                $tierTs = $progTs;
+            }
+
+            $indexed[] = [
+                'tier' => $tier,
+                'tier_ts' => $tierTs,
+                'orig_idx' => $idx,
+                'item' => $enriched,
+            ];
+        }
+
+        usort($indexed, static function (array $a, array $b): int {
+            if ($a['tier'] !== $b['tier']) {
+                return $a['tier'] <=> $b['tier'];
+            }
+            if ($a['tier'] < 4 && $a['tier_ts'] !== $b['tier_ts']) {
+                return $b['tier_ts'] <=> $a['tier_ts'];
+            }
+
+            return $a['orig_idx'] <=> $b['orig_idx'];
+        });
+
+        return array_map(static fn (array $entry): array => $entry['item'], $indexed);
+    }
+
+    /**
+     * @return ?array<string, mixed>
+     */
+    private function loadSingleReadingState(string $userSub, string $worldId, string $entityType, string $entityId): ?array
+    {
+        if (! Schema::hasTable('storybook_reading_states')) {
+            return null;
+        }
+        $st = StorybookReadingState::query()
+            ->where('user_sub', $userSub)
+            ->where('world_id', $worldId)
+            ->where('entity_type', $entityType)
+            ->where('entity_id', $entityId)
+            ->first();
+
+        return $st !== null ? $this->formatReadingState($st) : null;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function loadEntityBookmarks(string $userSub, string $worldId, string $entityType, string $entityId): array
+    {
+        if (! Schema::hasTable('storybook_bookmarks')) {
+            return [];
+        }
+
+        return StorybookBookmark::query()
+            ->where('user_sub', $userSub)
+            ->where('world_id', $worldId)
+            ->where('entity_type', $entityType)
+            ->where('entity_id', $entityId)
+            ->where('is_deleted', false)
+            ->orderBy('star_timestamp')
+            ->orderBy('message_id')
+            ->get()
+            ->map(fn (StorybookBookmark $bm): array => $this->formatBookmark($bm))
+            ->values()
+            ->all();
+    }
+
+    private function storybookEntityExists(string $worldId, string $entityType, string $entityId): bool
+    {
+        if ($entityType === 'character') {
+            return PlayerCharacter::query()
+                ->where('world_id', $worldId)
+                ->where('id', $entityId)
+                ->exists();
+        }
+        if ($entityType === 'npc' && Schema::hasTable('npcs')) {
+            return DB::table('npcs')
+                ->where('world_id', $worldId)
+                ->where('id', $entityId)
+                ->exists();
+        }
+
+        return false;
+    }
+
+    private function findOrNewReadingStateForUpdate(
+        string $userSub,
+        string $worldId,
+        string $entityType,
+        string $entityId,
+    ): StorybookReadingState {
+        $existing = StorybookReadingState::query()
+            ->where('user_sub', $userSub)
+            ->where('world_id', $worldId)
+            ->where('entity_type', $entityType)
+            ->where('entity_id', $entityId)
+            ->lockForUpdate()
+            ->first();
+
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        return new StorybookReadingState([
+            'id' => strtoupper((string) Str::ulid()),
+            'user_sub' => $userSub,
+            'world_id' => $worldId,
+            'entity_type' => $entityType,
+            'entity_id' => $entityId,
+            'is_favorited' => false,
+            'favorited_updated_at_ms' => 0,
+            'progress_updated_at_ms' => 0,
+            'created_at' => now('UTC'),
+        ]);
+    }
+
+    private function upsertBookmarkRow(
+        string $userSub,
+        string $worldId,
+        string $entityType,
+        string $entityId,
+        string $messageId,
+        ?string $chapterId,
+        int $starTimestamp,
+        ?string $note,
+        ?string $excerpt,
+        bool $isDeleted,
+        int $updatedAtMs,
+    ): StorybookBookmark {
+        $existing = StorybookBookmark::query()
+            ->where('user_sub', $userSub)
+            ->where('world_id', $worldId)
+            ->where('entity_type', $entityType)
+            ->where('entity_id', $entityId)
+            ->where('message_id', $messageId)
+            ->lockForUpdate()
+            ->first();
+
+        $cleanChapter = ($chapterId !== null && trim($chapterId) !== '') ? trim($chapterId) : null;
+        $cleanNote = ($note !== null && trim($note) !== '') ? mb_substr(trim($note), 0, 160) : null;
+        $cleanExcerpt = ($excerpt !== null && trim($excerpt) !== '') ? mb_substr(trim($excerpt), 0, 240) : null;
+
+        if ($existing === null) {
+            $bm = new StorybookBookmark([
+                'id' => strtoupper((string) Str::ulid()),
+                'user_sub' => $userSub,
+                'world_id' => $worldId,
+                'entity_type' => $entityType,
+                'entity_id' => $entityId,
+                'message_id' => $messageId,
+                'chapter_id' => $cleanChapter,
+                'star_timestamp' => max(0, $starTimestamp),
+                'note' => $cleanNote,
+                'excerpt' => $cleanExcerpt,
+                'is_deleted' => $isDeleted,
+                'client_updated_at_ms' => $updatedAtMs,
+                'created_at' => now('UTC'),
+                'updated_at' => now('UTC'),
+            ]);
+            $bm->save();
+
+            return $bm;
+        }
+
+        if ($updatedAtMs >= (int) $existing->client_updated_at_ms) {
+            $existing->chapter_id = $cleanChapter ?? $existing->chapter_id;
+            if ($starTimestamp > 0) {
+                $existing->star_timestamp = $starTimestamp;
+            }
+            if (! $isDeleted) {
+                $existing->note = $cleanNote;
+                if ($cleanExcerpt !== null) {
+                    $existing->excerpt = $cleanExcerpt;
+                }
+            }
+            $existing->is_deleted = $isDeleted;
+            $existing->client_updated_at_ms = $updatedAtMs;
+            $existing->updated_at = now('UTC');
+            $existing->save();
+        }
+
+        return $existing;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatReadingState(StorybookReadingState $st): array
+    {
+        return [
+            'entity_type' => (string) $st->entity_type,
+            'entity_id' => (string) $st->entity_id,
+            'world_id' => (string) $st->world_id,
+            'is_favorited' => (bool) $st->is_favorited,
+            'favorited_updated_at' => (int) $st->favorited_updated_at_ms,
+            'last_read_message_id' => $st->last_read_message_id !== null ? (string) $st->last_read_message_id : null,
+            'last_read_star_timestamp' => $st->last_read_star_timestamp !== null ? (int) $st->last_read_star_timestamp : null,
+            'last_read_chapter_id' => $st->last_read_chapter_id !== null ? (string) $st->last_read_chapter_id : null,
+            'progress_updated_at' => (int) $st->progress_updated_at_ms,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatBookmark(StorybookBookmark $bm): array
+    {
+        return [
+            'id' => (string) $bm->id,
+            'entity_type' => (string) $bm->entity_type,
+            'entity_id' => (string) $bm->entity_id,
+            'world_id' => (string) $bm->world_id,
+            'message_id' => (string) $bm->message_id,
+            'chapter_id' => $bm->chapter_id !== null ? (string) $bm->chapter_id : null,
+            'star_timestamp' => (int) $bm->star_timestamp,
+            'note' => $bm->note !== null ? (string) $bm->note : null,
+            'excerpt' => $bm->excerpt !== null ? (string) $bm->excerpt : null,
+            'updated_at' => (int) $bm->client_updated_at_ms,
+        ];
+    }
+
+    private function nowMs(): int
+    {
+        return (int) round(microtime(true) * 1000);
     }
 }
