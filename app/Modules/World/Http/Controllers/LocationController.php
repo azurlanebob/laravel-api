@@ -8,6 +8,7 @@ use App\Modules\ChatHotPath\Support\SupportedLocales;
 use App\Modules\Economy\Models\InventoryItem;
 use App\Modules\PlayerIdentity\Models\Region;
 use App\Modules\PlayerIdentity\Support\StarCalendar;
+use App\Modules\PlayerIdentity\Support\UserContextResolver;
 use App\Modules\World\Models\Location;
 use App\Modules\World\Models\LocationVisual;
 use App\Modules\World\Models\World;
@@ -100,6 +101,13 @@ final class LocationController
             }
         }
 
+        $viewerSub = null;
+        try {
+            $viewerSub = app(UserContextResolver::class)->resolve($request)?->sub;
+        } catch (\Throwable) {
+            $viewerSub = null;
+        }
+
         $mapLocations = [];
         foreach ($rows as $loc) {
             $conStart = (int) ($loc->construction_start_star_timestamp ?? 0);
@@ -112,6 +120,10 @@ final class LocationController
             }
 
             $item = $loc->toPublicArray();
+            $item['can_edit'] = $viewerSub !== null
+                && $viewerSub !== ''
+                && $loc->created_by_user_sub !== null
+                && (string) $loc->created_by_user_sub === $viewerSub;
             $lifecycleStatus = 'natural';
             if ($builtAt > 0) {
                 $lifecycleStatus = $asOfTs < $builtAt ? 'under_construction' : 'built';
@@ -138,7 +150,17 @@ final class LocationController
         }
 
         $regions = Schema::hasTable('regions')
-            ? Region::query()->where('world_id', $cleanWorldId)->orderBy('id')->get()->map(static fn (Region $r): array => $r->toContractArray())->values()->all()
+            ? Region::query()
+                ->where('world_id', $cleanWorldId)
+                ->where(static function ($q) use ($asOfTs): void {
+                    $q->whereNull('created_star_timestamp')
+                        ->orWhere('created_star_timestamp', '<=', $asOfTs);
+                })
+                ->orderBy('id')
+                ->get()
+                ->map(static fn (Region $r): array => $r->toContractArray())
+                ->values()
+                ->all()
             : [];
 
         return response()->json([
@@ -259,6 +281,15 @@ final class LocationController
         }
 
         $locArr = $location->toPublicArray();
+        try {
+            $viewerSub = app(UserContextResolver::class)->resolve($request)?->sub;
+        } catch (\Throwable) {
+            $viewerSub = null;
+        }
+        $locArr['can_edit'] = $viewerSub !== null
+            && $viewerSub !== ''
+            && $location->created_by_user_sub !== null
+            && (string) $location->created_by_user_sub === $viewerSub;
         if ($lifecycleStatus === 'not_built') {
             $resolvedStatus = 'not_built';
             $resolvedSummary = '';
@@ -463,6 +494,15 @@ final class LocationController
         }
 
         $locArr = $location->toPublicArray();
+        try {
+            $viewerSub = app(UserContextResolver::class)->resolve($request)?->sub;
+        } catch (\Throwable) {
+            $viewerSub = null;
+        }
+        $locArr['can_edit'] = $viewerSub !== null
+            && $viewerSub !== ''
+            && $location->created_by_user_sub !== null
+            && (string) $location->created_by_user_sub === $viewerSub;
         $locTranslations = is_array($locArr['translations'] ?? null) ? $locArr['translations'] : [];
         $locArr['display_name'] = trim((string) ($locTranslations[$locale] ?? '')) ?: $locArr['name'];
 

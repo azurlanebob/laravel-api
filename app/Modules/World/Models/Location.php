@@ -46,6 +46,7 @@ final class Location extends Model
         'subtitle_translations',
         'translations',
         'aliases',
+        'description',
         'security_level',
         'traffic_level',
         'environment_type',
@@ -69,6 +70,8 @@ final class Location extends Model
         'visual_seed',
         'visual_seed_prompt',
         'is_dynamic',
+        'created_by_user_sub',
+        'created_by_character_id',
         'created_star_timestamp',
     ];
 
@@ -112,6 +115,7 @@ final class Location extends Model
             'subtitle_translations' => is_array($this->subtitle_translations) ? $this->subtitle_translations : [],
             'translations' => is_array($this->translations) ? $this->translations : [],
             'aliases' => is_array($this->aliases) ? $this->aliases : [],
+            'description' => $this->description !== null && trim((string) $this->description) !== '' ? (string) $this->description : null,
             'security_level' => (string) ($this->security_level ?: self::SECURITY_NORMAL),
             'traffic_level' => (string) ($this->traffic_level ?: self::TRAFFIC_MEDIUM),
             'environment_type' => (string) ($this->environment_type ?: self::ENV_OUTDOOR_MILD),
