@@ -61,8 +61,11 @@ final class ChatMessage extends Model
      *     id: string,
      *     room_id: string,
      *     sender_type: string,
+     *     entry_type: string,
+     *     beat_type: ?string,
      *     sender_id: string,
      *     sender_name: ?string,
+     *     character_id: ?string,
      *     content: string,
      *     source_locale: string,
      *     original_content: ?string,
@@ -145,10 +148,26 @@ final class ChatMessage extends Model
             $starTs = (int) $this->scene_snapshot['star_timestamp'];
         }
 
+        $senderType = (string) ($this->sender_type ?: 'user');
+        $beatType = (is_array($this->scene_snapshot) && isset($this->scene_snapshot['beat_type']) && is_string($this->scene_snapshot['beat_type']) && trim($this->scene_snapshot['beat_type']) !== '')
+            ? trim($this->scene_snapshot['beat_type'])
+            : null;
+        $entryType = trim((string) ($this->entry_type ?? ''));
+        if ($entryType === '' || ($senderType !== 'narrator' && $beatType === 'action_only' && $entryType === 'dialogue')) {
+            $entryType = $senderType === 'narrator'
+                ? 'narration'
+                : ($beatType === 'action_only' ? 'action' : 'dialogue');
+        }
+        if ($beatType === null && $entryType === 'action') {
+            $beatType = 'action_only';
+        }
+
         return [
             'id' => (string) $this->id,
             'room_id' => (string) $this->room_id,
-            'sender_type' => (string) ($this->sender_type ?: 'user'),
+            'sender_type' => $senderType,
+            'entry_type' => $entryType,
+            'beat_type' => $beatType,
             'sender_id' => (string) $this->sender_id,
             'sender_name' => $this->sender_name !== null ? (string) $this->sender_name : null,
             'character_id' => ($this->character_id !== null && $this->character_id !== '') ? (string) $this->character_id : null,

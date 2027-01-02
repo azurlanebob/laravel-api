@@ -514,4 +514,64 @@ final class ChatHotPathTest extends TestCase
             ->assertJsonPath('data.0.is_translated', true)
             ->assertJsonPath('data.0.translation_pending', false);
     }
+
+    public function test_list_messages_preserves_entry_type_and_beat_type_for_action_messages(): void
+    {
+        $baseTime = Carbon::parse('2027-01-02T07:00:00Z');
+
+        ChatMessage::query()->create([
+            'id' => '01JFBOB60ACTION0000000001',
+            'room_id' => 'tavern-bob60',
+            'sender_type' => 'npc',
+            'entry_type' => 'action',
+            'sender_id' => 'npc-fishmonger',
+            'sender_name' => '港邊市集的女子',
+            'character_id' => 'char-bob60',
+            'source_locale' => 'zh-TW',
+            'content' => 'Places a silver cod gently onto the wooden board.',
+            'original_content' => '將一尾銀鱈魚輕輕放在木板上。',
+            'scene_snapshot' => [
+                'location' => '港邊市集',
+                'weather' => '晴朗微風',
+                'beat_type' => 'action_only',
+            ],
+            'created_at' => $baseTime,
+        ]);
+
+        ChatMessage::query()->create([
+            'id' => '01JFBOB60ACTION0000000002',
+            'room_id' => 'tavern-bob60',
+            'sender_type' => 'npc',
+            'entry_type' => 'dialogue',
+            'sender_id' => 'npc-fishmonger',
+            'sender_name' => '港邊市集的女子',
+            'character_id' => 'char-bob60',
+            'source_locale' => 'zh-TW',
+            'content' => 'How many would you like?',
+            'original_content' => '這條魚還算新鮮，你想要幾條？',
+            'scene_snapshot' => [
+                'location' => '港邊市集',
+                'weather' => '晴朗微風',
+                'beat_type' => 'dialogue',
+            ],
+            'created_at' => $baseTime->copy()->addSeconds(1),
+        ]);
+
+        $this->getJson('/v1/rooms/tavern-bob60/messages?character_id=char-bob60&locale=zh-TW')
+            ->assertOk()
+            ->assertJsonPath('meta.cache_hit', false)
+            ->assertJsonPath('data.0.id', '01JFBOB60ACTION0000000002')
+            ->assertJsonPath('data.0.entry_type', 'dialogue')
+            ->assertJsonPath('data.0.beat_type', 'dialogue')
+            ->assertJsonPath('data.1.id', '01JFBOB60ACTION0000000001')
+            ->assertJsonPath('data.1.entry_type', 'action')
+            ->assertJsonPath('data.1.beat_type', 'action_only');
+
+        // Cached hot-path read must also retain entry_type & beat_type
+        $this->getJson('/v1/rooms/tavern-bob60/messages?character_id=char-bob60&locale=zh-TW')
+            ->assertOk()
+            ->assertJsonPath('meta.cache_hit', true)
+            ->assertJsonPath('data.1.entry_type', 'action')
+            ->assertJsonPath('data.1.beat_type', 'action_only');
+    }
 }
