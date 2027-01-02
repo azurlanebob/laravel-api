@@ -679,4 +679,168 @@ final class StorybookTest extends TestCase
             ->assertJsonPath('data.entries.0.sender_name', 'Woman Crying for Help')
             ->assertJsonPath('data.entries.1.sender_name', 'Anna');
     }
+
+    public function test_authenticated_user_bookmarks_favorites_progress_lww_sync_and_four_tier_sorting(): void
+    {
+        $now = now('UTC');
+        $charId1 = '01JFSBCHAR000000000000001';
+        $charId2 = '01JFSBCHAR000000000000002';
+        $ts1100 = StarCalendar::toTimestamp(['year' => 1100, 'month' => 1, 'day' => 1, 'hour' => 18, 'minute' => 30]);
+
+        DB::table('player_characters')->insert([
+            [
+                'id' => $charId1,
+                'user_sub' => 'reader-sub-1',
+                'world_id' => 'world_medieval',
+                'name' => '旅人一號',
+                'is_active' => true,
+                'appearance_template' => 'ordinary',
+                'visibility_profile' => json_encode(['race' => '人類'], JSON_UNESCAPED_UNICODE),
+                'identity_card' => json_encode(['backstory' => ''], JSON_UNESCAPED_UNICODE),
+                'current_star_timestamp' => $ts1100,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+            [
+                'id' => $charId2,
+                'user_sub' => 'reader-sub-2',
+                'world_id' => 'world_medieval',
+                'name' => '旅人二號',
+                'is_active' => true,
+                'appearance_template' => 'ordinary',
+                'visibility_profile' => json_encode(['race' => '精靈'], JSON_UNESCAPED_UNICODE),
+                'identity_card' => json_encode(['backstory' => ''], JSON_UNESCAPED_UNICODE),
+                'current_star_timestamp' => $ts1100,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        ]);
+
+        // Unauthenticated requests are rejected with 401
+        $this->putJson("/v1/storybooks/character/{$charId1}/favorite", ['is_favorited' => true])->assertStatus(401);
+        $this->postJson('/v1/storybooks/sync', ['states' => [], 'bookmarks' => []])->assertStatus(401);
+
+        $headersUserA = ['X-User-Sub' => 'reader-sub-1'];
+        $headersUserB = ['X-User-Sub' => 'reader-sub-2'];
+
+        // 1. User A favorites npc-knight at t=2000, then an older t=1000 unfavorite must NOT overwrite
+        $this->withHeaders($headersUserA)
+            ->putJson('/v1/storybooks/npc/npc-knight/favorite', [
+                'is_favorited' => true,
+                'updated_at_ms' => 2000,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.is_favorited', true)
+            ->assertJsonPath('data.favorited_updated_at', 2000);
+
+        $this->withHeaders($headersUserA)
+            ->putJson('/v1/storybooks/npc/npc-knight/favorite', [
+                'is_favorited' => false,
+                'updated_at_ms' => 1000,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.is_favorited', true);
+
+        // 2. User A adds manual bookmark on charId1 and auto progress on charId2
+        $bmRes = $this->withHeaders($headersUserA)
+            ->postJson("/v1/storybooks/character/{$charId1}/bookmarks", [
+                'message_id' => '01JFMSGMANUAL000000000001',
+                'star_timestamp' => $ts1100,
+                'note' => '初遇酒館',
+                'excerpt' => '壁爐裡火光搖曳。',
+                'updated_at_ms' => 3000,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.note', '初遇酒館');
+        $bmId = (string) $bmRes->json('data.id');
+
+        $this->withHeaders($headersUserA)
+            ->putJson("/v1/storybooks/character/{$charId2}/progress", [
+                'message_id' => '01JFMSGPROG00000000000002',
+                'star_timestamp' => $ts1100 + 5,
+                'updated_at_ms' => 2500,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.last_read_message_id', '01JFMSGPROG00000000000002');
+
+        // 3. Directory 4-tier sorting: favorited (npc-knight) -> manual bookmark (charId1) -> auto ribbon (charId2) -> others (npc-innkeeper)
+        $dirRes = $this->withHeaders($headersUserA)
+            ->getJson('/v1/storybooks?world_id=world_medieval&locale=zh-TW')
+            ->assertOk();
+        $ids = array_map(static fn (array $row): string => (string) $row['entity_id'], $dirRes->json('data'));
+        $this->assertSame('npc-knight', $ids[0]);
+        $this->assertSame($charId1, $ids[1]);
+        $this->assertSame($charId2, $ids[2]);
+        $this->assertSame('npc-innkeeper', $ids[3]);
+        $this->assertStringNotContainsString('reader-sub-1', json_encode($dirRes->json()));
+
+        // 4. Another user cannot delete User A's bookmark
+        $this->withHeaders($headersUserB)
+            ->deleteJson("/v1/storybooks/bookmarks/{$bmId}")
+            ->assertStatus(403);
+
+        // 5. Sync endpoint merges guest offline changes via LWW & union across distinct messages
+        $syncRes = $this->withHeaders($headersUserA)
+            ->postJson('/v1/storybooks/sync', [
+                'world_id' => 'world_medieval',
+                'states' => [
+                    // Newer unfavorite on npc-knight (t=5000 > 2000) wins; older progress on charId2 (t=1500 < 2500) is ignored
+                    [
+                        'entity_type' => 'npc',
+                        'entity_id' => 'npc-knight',
+                        'is_favorited' => false,
+                        'favorited_updated_at' => 5000,
+                    ],
+                    [
+                        'entity_type' => 'character',
+                        'entity_id' => $charId2,
+                        'last_read_message_id' => '01JFMSGOLD000000000000099',
+                        'last_read_star_timestamp' => $ts1100,
+                        'progress_updated_at' => 1500,
+                    ],
+                    [
+                        'entity_type' => 'npc',
+                        'entity_id' => 'npc-innkeeper',
+                        'is_favorited' => true,
+                        'favorited_updated_at' => 6000,
+                    ],
+                ],
+                'bookmarks' => [
+                    // Tombstone delete of existing bookmark with newer ts (t=5500 > 3000) + new union bookmark on npc-innkeeper
+                    [
+                        'entity_type' => 'character',
+                        'entity_id' => $charId1,
+                        'message_id' => '01JFMSGMANUAL000000000001',
+                        'is_deleted' => true,
+                        'updated_at' => 5500,
+                    ],
+                    [
+                        'entity_type' => 'npc',
+                        'entity_id' => 'npc-innkeeper',
+                        'message_id' => '01JFMSGNEWBM0000000000002',
+                        'star_timestamp' => $ts1100 + 10,
+                        'note' => '艾琳的湯',
+                        'updated_at' => 6100,
+                    ],
+                ],
+            ])
+            ->assertOk();
+
+        $bookmarks = $syncRes->json('data.bookmarks');
+        $this->assertCount(1, $bookmarks);
+        $this->assertSame('01JFMSGNEWBM0000000000002', $bookmarks[0]['message_id']);
+
+        // Reader endpoint returns synced reading_state & bookmarks for User A
+        $readerRes = $this->withHeaders($headersUserA)
+            ->getJson("/v1/storybooks/npc/npc-innkeeper?world_id=world_medieval&locale=zh-TW")
+            ->assertOk();
+        $this->assertTrue($readerRes->json('data.reading_state.is_favorited'));
+        $this->assertCount(1, $readerRes->json('data.bookmarks'));
+        $this->assertSame('艾琳的湯', $readerRes->json('data.bookmarks.0.note'));
+
+        $readerChar2 = $this->withHeaders($headersUserA)
+            ->getJson("/v1/storybooks/character/{$charId2}?world_id=world_medieval&locale=zh-TW")
+            ->assertOk();
+        $this->assertSame('01JFMSGPROG00000000000002', $readerChar2->json('data.reading_state.last_read_message_id'));
+    }
 }
